@@ -1,0 +1,31 @@
+@import "@xterm/xterm/css/xterm.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .input {
+    @apply mt-1 w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm text-text outline-none focus:border-accent;
+  }
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: theme("colors.bg.DEFAULT");
+  color: theme("colors.text.DEFAULT");
+  font-family: theme("fontFamily.sans");
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: theme("colors.border.strong"); border-radius: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
