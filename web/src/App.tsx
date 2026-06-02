@@ -124,7 +124,7 @@ function Board({ project, onProjectChanged }: { project: Project; onProjectChang
 
   // Otwarty task = pełny widok zamiast boardu (z przyciskiem „Wróć do projektu").
   if (openTask) {
-    return <TaskModal task={openTask} onClose={() => { setOpenTask(null); load(); }} />;
+    return <TaskModal task={openTask} stages={stages} onClose={() => { setOpenTask(null); load(); }} />;
   }
 
   return (

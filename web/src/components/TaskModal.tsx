@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
-import type { Task, Workspace } from "../types.ts";
+import type { Task, Workspace, Stage, Priority } from "../types.ts";
 import { Terminal } from "./Terminal.tsx";
 import { DiffView } from "./DiffView.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -18,8 +18,10 @@ const PRIO: Record<string, { label: string; color: string }> = {
   high: { label: "Wysoki", color: "bg-prio-high" },
   urgent: { label: "Pilny", color: "bg-prio-urgent" },
 };
+const PRIORITIES: Priority[] = ["low", "medium", "high", "urgent"];
 
-export function TaskModal({ task, onClose }: { task: Task; onClose: () => void }) {
+export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; stages: Stage[]; onClose: () => void }) {
+  const [task, setTask] = useState<Task>(initialTask);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<"terminal" | "diff">("terminal");
@@ -30,6 +32,7 @@ export function TaskModal({ task, onClose }: { task: Task; onClose: () => void }
   const [showArchive, setShowArchive] = useState(false);
   const [showDeleteTask, setShowDeleteTask] = useState(false);
   const [deleteTaskBranches, setDeleteTaskBranches] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
 
   const reload = async () => {
     const ws = await api.listWorkspaces(task.id);
@@ -87,14 +90,22 @@ export function TaskModal({ task, onClose }: { task: Task; onClose: () => void }
                   {(PRIO[task.priority] || PRIO.medium).label}
                 </span>
               </div>
-              {task.description && <p className="mt-1 text-sm text-text-muted">{task.description}</p>}
+              {task.description && <p className="mt-1 whitespace-pre-wrap text-sm text-text-muted">{task.description}</p>}
             </div>
-            <button
-              onClick={() => { setDeleteTaskBranches(false); setShowDeleteTask(true); }}
-              className="flex-shrink-0 rounded-lg border border-status-exited/40 px-3 py-1.5 text-sm text-status-exited transition-colors hover:bg-status-exited/10"
-            >
-              Usuń task
-            </button>
+            <div className="flex flex-shrink-0 items-center gap-2">
+              <button
+                onClick={() => setShowEdit(true)}
+                className="rounded-lg border border-border px-3 py-1.5 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
+              >
+                Edytuj
+              </button>
+              <button
+                onClick={() => { setDeleteTaskBranches(false); setShowDeleteTask(true); }}
+                className="rounded-lg border border-status-exited/40 px-3 py-1.5 text-sm text-status-exited transition-colors hover:bg-status-exited/10"
+              >
+                Usuń task
+              </button>
+            </div>
           </div>
         </div>
 
@@ -193,6 +204,17 @@ export function TaskModal({ task, onClose }: { task: Task; onClose: () => void }
         onCreate={createWorkspace}
       />
     )}
+    {showEdit && (
+      <EditTaskModal
+        task={task}
+        stages={stages}
+        onClose={() => setShowEdit(false)}
+        onSaved={(updated) => {
+          setTask(updated);
+          setShowEdit(false);
+        }}
+      />
+    )}
     {showDeleteTask && (
       <ConfirmDialog
         danger
@@ -268,6 +290,116 @@ export function TaskModal({ task, onClose }: { task: Task; onClose: () => void }
       </ConfirmDialog>
     )}
     </>
+  );
+}
+
+function EditTaskModal({
+  task,
+  stages,
+  onClose,
+  onSaved,
+}: {
+  task: Task;
+  stages: Stage[];
+  onClose: () => void;
+  onSaved: (updated: Task) => void;
+}) {
+  const [title, setTitle] = useState(task.title);
+  const [description, setDescription] = useState(task.description);
+  const [stageId, setStageId] = useState(task.stageId);
+  const [priority, setPriority] = useState<Priority>(task.priority);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    if (!title.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateTask(task.id, {
+        title: title.trim(),
+        description: description.trim(),
+        stageId,
+        priority,
+      });
+      onSaved(updated);
+    } catch (e: any) {
+      setError(e.message);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onClose}>
+      <div className="w-full max-w-lg rounded-2xl border border-border bg-bg-elevated p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <h2 className="mb-4 text-base font-semibold tracking-tight">Edytuj task</h2>
+        {error && <div className="mb-3 rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
+
+        <label className="mb-3 block">
+          <span className="text-xs font-medium text-text-muted">Tytuł</span>
+          <input
+            autoFocus
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm outline-none focus:border-accent"
+            placeholder="np. Dodaj logowanie OAuth"
+          />
+        </label>
+        <label className="mb-3 block">
+          <span className="text-xs font-medium text-text-muted">Opis</span>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={6}
+            className="mt-1 w-full resize-y rounded-lg border border-border bg-bg-panel px-3 py-2 font-mono text-sm outline-none focus:border-accent"
+            placeholder="Opis taska…"
+          />
+        </label>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="mb-3 block">
+            <span className="text-xs font-medium text-text-muted">Status (kolumna)</span>
+            <select
+              value={stageId}
+              onChange={(e) => setStageId(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm outline-none focus:border-accent"
+            >
+              {stages.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="mb-3 block">
+            <span className="text-xs font-medium text-text-muted">Priorytet</span>
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as Priority)}
+              className="mt-1 w-full rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm outline-none focus:border-accent"
+            >
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {PRIO[p].label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="mt-1 flex justify-end gap-2">
+          <button onClick={onClose} disabled={busy} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover disabled:opacity-50">
+            Anuluj
+          </button>
+          <button
+            onClick={submit}
+            disabled={busy || !title.trim()}
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+          >
+            {busy ? "Zapisuję…" : "Zapisz zmiany"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
