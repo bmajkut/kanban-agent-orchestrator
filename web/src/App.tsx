@@ -38,16 +38,12 @@ export function App() {
     loadProjects();
   }, []);
 
-  // Aktywne workspace'y bieżącego projektu — odświeżane co 4 s dla statusów runtime.
+  // Wszystkie aktywne workspace'y (ponad projektami) — odświeżane co 4 s dla statusów runtime.
   useEffect(() => {
-    if (!activeProject) {
-      setWorkspaces([]);
-      return;
-    }
     let cancelled = false;
     const load = () =>
       api
-        .listProjectWorkspaces(activeProject)
+        .listWorkspacesAll()
         .then((ws) => !cancelled && setWorkspaces(ws))
         .catch(() => !cancelled && setWorkspaces([]));
     load();
@@ -56,7 +52,7 @@ export function App() {
       cancelled = true;
       clearInterval(t);
     };
-  }, [activeProject]);
+  }, []);
 
   const selectProject = (id: string) => {
     setActiveProject(id);
@@ -78,6 +74,12 @@ export function App() {
           <span className="font-semibold tracking-tight">agent-board</span>
         </div>
         <div className="px-4 pb-1 text-xs font-medium uppercase tracking-wider text-text-faint">Projekty</div>
+        <button
+          onClick={() => setShowNewProject(true)}
+          className="mx-2 mt-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
+        >
+          + Nowy projekt
+        </button>
         <div className="mt-1 flex-1 overflow-y-auto px-2">
           {projects.map((p) => (
             <button
@@ -94,35 +96,29 @@ export function App() {
           ))}
           {projects.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak projektów.</p>}
 
-          {activeProject && (
-            <>
-              <div className="px-1 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-text-faint">Workspaces</div>
-              {workspaces.map((w) => (
-                <button
-                  key={w.id}
-                  onClick={() => setActiveWorkspace(w.id)}
-                  className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                    activeWorkspace === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
-                  }`}
-                >
-                  {activeWorkspace === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
-                  <div className="flex items-center gap-2.5">
-                    <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
-                    <span className="truncate">{w.name}</span>
-                  </div>
-                  <span className="truncate pl-4 font-mono text-[11px] text-text-faint">{w.branch}</span>
-                </button>
-              ))}
-              {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak aktywnych workspace'ów.</p>}
-            </>
-          )}
+          <div className="px-1 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-text-faint">Workspaces</div>
+          {workspaces.map((w) => (
+            <button
+              key={w.id}
+              onClick={() => setActiveWorkspace(w.id)}
+              className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                activeWorkspace === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+              }`}
+            >
+              {activeWorkspace === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+              <div className="flex items-center gap-2.5">
+                <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
+                <span className="truncate">{w.name}</span>
+              </div>
+              <span className="truncate pl-4 text-[11px] text-text-faint">
+                {w.projectName && <span className="text-accent/70">{w.projectName}</span>}
+                {w.projectName && " · "}
+                <span className="font-mono">{w.branch}</span>
+              </span>
+            </button>
+          ))}
+          {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak aktywnych workspace'ów.</p>}
         </div>
-        <button
-          onClick={() => setShowNewProject(true)}
-          className="m-2 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
-        >
-          + Nowy projekt
-        </button>
       </aside>
       )}
 

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, asc, and, getTableColumns } from "drizzle-orm";
+import { eq, asc, getTableColumns } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
 import { projects, stages, tasks, workspaces } from "../db/schema.ts";
@@ -168,14 +168,15 @@ api.get("/tasks/:id/workspaces", (c) => {
   return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
 });
 
-// Wszystkie aktywne workspace'y projektu (join przez taski) — do szybkiego skoku do terminala z sidebara.
-api.get("/projects/:id/workspaces", (c) => {
+// Wszystkie aktywne workspace'y (join przez taski → projekty) — globalna lista do skoku do terminala z sidebara.
+api.get("/workspaces", (c) => {
   const rows = db
-    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title })
+    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title, projectName: projects.name })
     .from(workspaces)
     .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
-    .where(and(eq(tasks.projectId, c.req.param("id")), eq(workspaces.status, "active")))
-    .orderBy(asc(workspaces.createdAt))
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(eq(workspaces.status, "active"))
+    .orderBy(asc(projects.name), asc(workspaces.createdAt))
     .all();
   return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
 });
