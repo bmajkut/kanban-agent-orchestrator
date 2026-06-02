@@ -39,8 +39,18 @@ export async function createWorkspace(taskId: string, opts: CreateWorkspaceOpts 
     if (!(await gitSvc.branchExists(project.repoPath, b))) throw new Error(`gałąź '${b}' nie istnieje`);
     branch = b;
     wsName = (opts.name && opts.name.trim()) || b;
-    worktreePath = gitSvc.worktreePathFor(project.repoPath, branch);
-    await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, branch);
+    // Jeśli gałąź ma już worktree (np. zaczęta wcześniej praca) — adoptujemy istniejący
+    // folder i kontynuujemy w nim. Inaczej git odmówiłby `worktree add` (gałąź zajęta).
+    const existingWt = await gitSvc.worktreeForBranch(project.repoPath, branch);
+    if (existingWt) {
+      if (db.select().from(workspaces).where(eq(workspaces.worktreePath, existingWt)).get()) {
+        throw new Error(`worktree '${existingWt}' jest już używany przez inny workspace`);
+      }
+      worktreePath = existingWt;
+    } else {
+      worktreePath = gitSvc.worktreePathFor(project.repoPath, branch);
+      await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, branch);
+    }
   } else {
     wsName = (opts.name && opts.name.trim()) || task.title;
     branch = await gitSvc.uniqueBranchName(project.repoPath, wsName);

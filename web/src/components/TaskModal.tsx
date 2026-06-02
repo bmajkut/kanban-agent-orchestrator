@@ -515,7 +515,7 @@ function CreateWorkspaceModal({
         <p className="mb-4 mt-1 text-xs text-text-faint">
           {mode === "new"
             ? "Worktree powstanie na nowej gałęzi odbitej od bazowej."
-            : "Worktree powstanie na wybranej gałęzi — zobaczysz jej dotychczasowe zmiany i będziesz je kontynuować."}
+            : "Jeśli gałąź ma już worktree — kontynuujesz pracę w nim. Inaczej powstanie nowy worktree na tej gałęzi z jej dotychczasowymi zmianami."}
         </p>
 
         <div className="flex justify-end gap-2">

@@ -82,6 +82,14 @@ export async function worktreeAddExisting(
   await git(repoPath, ["worktree", "add", worktreePath, branch]);
 }
 
+// Zwraca ścieżkę istniejącego worktree danej gałęzi (lub null). Pozwala zaadoptować
+// już istniejący worktree zamiast próbować go tworzyć od nowa (git by się wywalił).
+export async function worktreeForBranch(repoPath: string, branch: string): Promise<string | null> {
+  const list = await listWorktrees(repoPath);
+  const match = list.find((w) => w.branch === branch);
+  return match ? match.path : null;
+}
+
 export async function worktreeRemove(repoPath: string, worktreePath: string): Promise<void> {
   try {
     await git(repoPath, ["worktree", "remove", "--force", worktreePath]);
