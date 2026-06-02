@@ -32,6 +32,7 @@ export const api = {
     req<boolean>("DELETE", `/tasks/${id}?deleteBranches=${deleteBranches}`),
   // workspaces
   listWorkspaces: (taskId: string) => req<Workspace[]>("GET", `/tasks/${taskId}/workspaces`),
+  listProjectWorkspaces: (projectId: string) => req<Workspace[]>("GET", `/projects/${projectId}/workspaces`),
   createWorkspace: (
     taskId: string,
     opts: { name?: string; mode?: "new" | "existing"; branch?: string; baseBranch?: string } = {},

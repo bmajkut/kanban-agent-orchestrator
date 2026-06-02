@@ -1,8 +1,16 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
-import type { Project, Stage, Task, Priority } from "./types.ts";
+import type { Project, Stage, Task, Priority, Workspace } from "./types.ts";
 import { TaskModal } from "./components/TaskModal.tsx";
+import { WorkspaceView } from "./components/WorkspaceView.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
+
+const WS_STATUS_COLOR: Record<string, string> = {
+  idle: "bg-status-idle",
+  running: "bg-status-running",
+  "waiting-for-input": "bg-status-waiting",
+  exited: "bg-status-exited",
+};
 
 const PRIORITIES: { value: Priority; label: string; color: string }[] = [
   { value: "low", label: "Niski", color: "bg-prio-low" },
@@ -17,6 +25,8 @@ export function App() {
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
   const [viewingTask, setViewingTask] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
 
   const loadProjects = async () => {
     const p = await api.listProjects();
@@ -28,7 +38,33 @@ export function App() {
     loadProjects();
   }, []);
 
+  // Aktywne workspace'y bieżącego projektu — odświeżane co 4 s dla statusów runtime.
+  useEffect(() => {
+    if (!activeProject) {
+      setWorkspaces([]);
+      return;
+    }
+    let cancelled = false;
+    const load = () =>
+      api
+        .listProjectWorkspaces(activeProject)
+        .then((ws) => !cancelled && setWorkspaces(ws))
+        .catch(() => !cancelled && setWorkspaces([]));
+    load();
+    const t = setInterval(load, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [activeProject]);
+
+  const selectProject = (id: string) => {
+    setActiveProject(id);
+    setActiveWorkspace(null); // powrót do boardu przy zmianie projektu
+  };
+
   const project = projects.find((p) => p.id === activeProject) || null;
+  const workspace = workspaces.find((w) => w.id === activeWorkspace) || null;
 
   return (
     <div className="flex h-full">
@@ -46,17 +82,40 @@ export function App() {
           {projects.map((p) => (
             <button
               key={p.id}
-              onClick={() => setActiveProject(p.id)}
+              onClick={() => selectProject(p.id)}
               className={`group relative mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                activeProject === p.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                activeProject === p.id && !activeWorkspace ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
               }`}
             >
-              {activeProject === p.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+              {activeProject === p.id && !activeWorkspace && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
               <span className={`h-1.5 w-1.5 rounded-full ${p.available === false ? "bg-status-exited" : "bg-status-running"}`} />
               <span className="truncate">{p.name}</span>
             </button>
           ))}
           {projects.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak projektów.</p>}
+
+          {activeProject && (
+            <>
+              <div className="px-1 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-text-faint">Workspaces</div>
+              {workspaces.map((w) => (
+                <button
+                  key={w.id}
+                  onClick={() => setActiveWorkspace(w.id)}
+                  className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    activeWorkspace === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                  }`}
+                >
+                  {activeWorkspace === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+                  <div className="flex items-center gap-2.5">
+                    <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
+                    <span className="truncate">{w.name}</span>
+                  </div>
+                  <span className="truncate pl-4 font-mono text-[11px] text-text-faint">{w.branch}</span>
+                </button>
+              ))}
+              {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak aktywnych workspace'ów.</p>}
+            </>
+          )}
         </div>
         <button
           onClick={() => setShowNewProject(true)}
@@ -69,7 +128,9 @@ export function App() {
 
       {/* Board */}
       <main className="flex min-w-0 flex-1 flex-col">
-        {project ? (
+        {workspace ? (
+          <WorkspaceView key={workspace.id} workspace={workspace} />
+        ) : project ? (
           <Board project={project} onProjectChanged={loadProjects} onViewingTaskChange={setViewingTask} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-text-muted">

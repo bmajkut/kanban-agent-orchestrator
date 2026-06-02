@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and, getTableColumns } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
 import { projects, stages, tasks, workspaces } from "../db/schema.ts";
@@ -165,6 +165,18 @@ api.delete("/tasks/:id", async (c) => {
 
 api.get("/tasks/:id/workspaces", (c) => {
   const rows = db.select().from(workspaces).where(eq(workspaces.taskId, c.req.param("id"))).orderBy(asc(workspaces.createdAt)).all();
+  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+});
+
+// Wszystkie aktywne workspace'y projektu (join przez taski) — do szybkiego skoku do terminala z sidebara.
+api.get("/projects/:id/workspaces", (c) => {
+  const rows = db
+    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title })
+    .from(workspaces)
+    .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
+    .where(and(eq(tasks.projectId, c.req.param("id")), eq(workspaces.status, "active")))
+    .orderBy(asc(workspaces.createdAt))
+    .all();
   return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
 });
 

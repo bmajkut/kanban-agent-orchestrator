@@ -43,6 +43,7 @@ export interface Workspace {
   isPrimary: boolean;
   createdAt: number;
   live?: boolean;
+  taskTitle?: string; // dołączany przez API listy workspace'ów projektu
 }
 
 export interface DiffFile {
