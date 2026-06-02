@@ -16,6 +16,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activeProject, setActiveProject] = useState<string | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
+  const [viewingTask, setViewingTask] = useState(false);
 
   const loadProjects = async () => {
     const p = await api.listProjects();
@@ -31,7 +32,8 @@ export function App() {
 
   return (
     <div className="flex h-full">
-      {/* Project sidebar */}
+      {/* Project sidebar — ukrywany podczas przeglądania taska i jego workspace'a */}
+      {!viewingTask && (
       <aside className="flex w-60 flex-col border-r border-border bg-bg-elevated">
         <div className="flex items-center gap-2.5 px-4 py-4">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-hover text-sm font-bold text-white">
@@ -63,11 +65,12 @@ export function App() {
           + Nowy projekt
         </button>
       </aside>
+      )}
 
       {/* Board */}
       <main className="flex min-w-0 flex-1 flex-col">
         {project ? (
-          <Board project={project} onProjectChanged={loadProjects} />
+          <Board project={project} onProjectChanged={loadProjects} onViewingTaskChange={setViewingTask} />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-text-muted">
             <div className="text-lg">Brak aktywnego projektu</div>
@@ -92,7 +95,15 @@ export function App() {
   );
 }
 
-function Board({ project, onProjectChanged }: { project: Project; onProjectChanged: () => void }) {
+function Board({
+  project,
+  onProjectChanged,
+  onViewingTaskChange,
+}: {
+  project: Project;
+  onProjectChanged: () => void;
+  onViewingTaskChange: (viewing: boolean) => void;
+}) {
   const [stages, setStages] = useState<Stage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [openTask, setOpenTask] = useState<Task | null>(null);
@@ -110,6 +121,12 @@ function Board({ project, onProjectChanged }: { project: Project; onProjectChang
   useEffect(() => {
     load();
   }, [project.id]);
+
+  useEffect(() => {
+    onViewingTaskChange(!!openTask);
+  }, [openTask, onViewingTaskChange]);
+
+  useEffect(() => () => onViewingTaskChange(false), [onViewingTaskChange]);
 
   const moveTask = async (taskId: string, stageId: string) => {
     setTasks((ts) => ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)));
