@@ -33,6 +33,7 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
   const [showDeleteTask, setShowDeleteTask] = useState(false);
   const [deleteTaskBranches, setDeleteTaskBranches] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
 
   const reload = async () => {
     const ws = await api.listWorkspaces(task.id);
@@ -90,7 +91,20 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
                   {(PRIO[task.priority] || PRIO.medium).label}
                 </span>
               </div>
-              {task.description && <p className="mt-1 whitespace-pre-wrap text-sm text-text-muted">{task.description}</p>}
+              {task.description && (
+                <div className="mt-1">
+                  <button
+                    onClick={() => setDescExpanded((v) => !v)}
+                    className="inline-flex items-center gap-1 text-xs text-text-faint transition-colors hover:text-text-muted"
+                  >
+                    <span className={`inline-block transition-transform ${descExpanded ? "rotate-90" : ""}`}>▸</span>
+                    Opis
+                  </button>
+                  {descExpanded && (
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-text-muted">{task.description}</p>
+                  )}
+                </div>
+              )}
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
               <button
