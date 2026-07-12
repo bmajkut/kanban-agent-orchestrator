@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { eq, asc, getTableColumns } from "drizzle-orm";
+import { eq, asc, desc, sql, getTableColumns } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
-import { projects, stages, tasks, workspaces } from "../db/schema.ts";
+import { projects, stages, tasks, workspaces, terminalLogs } from "../db/schema.ts";
 import * as gitSvc from "../git/gitService.ts";
 import * as wsSvc from "../services/workspaceService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
@@ -170,13 +170,25 @@ api.get("/tasks/:id/workspaces", (c) => {
 
 // Wszystkie aktywne workspace'y (join przez taski → projekty) — globalna lista do skoku do terminala z sidebara.
 api.get("/workspaces", (c) => {
+  // Ostatnia aktywność workspace'a = najświeższy wpis w logu terminala (fallback: created_at).
+  const lastActivity = db
+    .select({
+      workspaceId: terminalLogs.workspaceId,
+      lastTs: sql<number>`max(${terminalLogs.ts})`.as("last_ts"),
+    })
+    .from(terminalLogs)
+    .groupBy(terminalLogs.workspaceId)
+    .as("last_activity");
+
   const rows = db
     .select({ ...getTableColumns(workspaces), taskTitle: tasks.title, projectName: projects.name })
     .from(workspaces)
     .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
     .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .leftJoin(lastActivity, eq(lastActivity.workspaceId, workspaces.id))
     .where(eq(workspaces.status, "active"))
-    .orderBy(asc(projects.name), asc(workspaces.createdAt))
+    // Od góry najświeżej aktywne.
+    .orderBy(desc(sql`coalesce(${lastActivity.lastTs}, ${workspaces.createdAt})`))
     .all();
   return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
 });
