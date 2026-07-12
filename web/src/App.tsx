@@ -27,6 +27,7 @@ export function App() {
   const [viewingTask, setViewingTask] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false); // drawer na małych ekranach
 
   const loadProjects = async () => {
     const p = await api.listProjects();
@@ -57,6 +58,12 @@ export function App() {
   const selectProject = (id: string) => {
     setActiveProject(id);
     setActiveWorkspace(null); // powrót do boardu przy zmianie projektu
+    setSidebarOpen(false); // zamknij drawer na mobile
+  };
+
+  const selectWorkspace = (id: string) => {
+    setActiveWorkspace(id);
+    setSidebarOpen(false); // zamknij drawer na mobile
   };
 
   const project = projects.find((p) => p.id === activeProject) || null;
@@ -64,10 +71,27 @@ export function App() {
 
   return (
     <div className="flex h-full">
-      {/* Project sidebar — ukrywany podczas przeglądania taska i jego workspace'a */}
+      {/* Project sidebar — ukrywany podczas przeglądania taska i jego workspace'a.
+          Na małych ekranach to chowany drawer (fixed + translate), na md+ statyczna kolumna. */}
       {!viewingTask && (
-      <aside className="flex w-60 flex-col border-r border-border bg-bg-elevated">
+      <>
+      {/* backdrop tylko na mobile, gdy drawer otwarty */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-border bg-bg-elevated transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
         <div className="flex items-center gap-2.5 px-4 py-4">
+          <button
+            onClick={() => setSidebarOpen(false)}
+            className="-ml-1 rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-text md:hidden"
+            title="Zamknij panel"
+          >
+            <CloseIcon />
+          </button>
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-accent to-accent-hover text-sm font-bold text-white">
             ab
           </div>
@@ -100,7 +124,7 @@ export function App() {
           {workspaces.map((w) => (
             <button
               key={w.id}
-              onClick={() => setActiveWorkspace(w.id)}
+              onClick={() => selectWorkspace(w.id)}
               className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
                 activeWorkspace === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
               }`}
@@ -120,16 +144,29 @@ export function App() {
           {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak aktywnych workspace'ów.</p>}
         </div>
       </aside>
+      </>
       )}
 
       {/* Board */}
       <main className="flex min-w-0 flex-1 flex-col">
         {workspace ? (
-          <WorkspaceView key={workspace.id} workspace={workspace} />
+          <WorkspaceView key={workspace.id} workspace={workspace} onOpenSidebar={() => setSidebarOpen(true)} />
         ) : project ? (
-          <Board project={project} onProjectChanged={loadProjects} onViewingTaskChange={setViewingTask} />
+          <Board
+            project={project}
+            onProjectChanged={loadProjects}
+            onViewingTaskChange={setViewingTask}
+            onOpenSidebar={() => setSidebarOpen(true)}
+          />
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-text-muted">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="absolute left-3 top-3 rounded-md border border-border p-2 text-text-muted hover:bg-bg-hover hover:text-text md:hidden"
+              title="Pokaż panel"
+            >
+              <MenuIcon />
+            </button>
             <div className="text-lg">Brak aktywnego projektu</div>
             <button onClick={() => setShowNewProject(true)} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">
               + Nowy projekt
@@ -156,10 +193,12 @@ function Board({
   project,
   onProjectChanged,
   onViewingTaskChange,
+  onOpenSidebar,
 }: {
   project: Project;
   onProjectChanged: () => void;
   onViewingTaskChange: (viewing: boolean) => void;
+  onOpenSidebar: () => void;
 }) {
   const [stages, setStages] = useState<Stage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -203,23 +242,30 @@ function Board({
 
   return (
     <>
-      <header className="flex items-center gap-3 border-b border-border bg-bg-elevated/60 px-5 py-3">
-        <h1 className="text-base font-semibold tracking-tight">{project.name}</h1>
+      <header className="flex items-center gap-2 border-b border-border bg-bg-elevated/60 px-3 py-3 sm:gap-3 sm:px-5">
+        <button
+          onClick={onOpenSidebar}
+          title="Pokaż panel"
+          className="-ml-1 rounded-md p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text md:hidden"
+        >
+          <MenuIcon />
+        </button>
+        <h1 className="truncate text-base font-semibold tracking-tight">{project.name}</h1>
         <button
           onClick={() => setShowSettings(true)}
           title="Ustawienia projektu"
-          className="rounded-md p-1.5 text-text-faint transition-colors hover:bg-bg-hover hover:text-text"
+          className="flex-shrink-0 rounded-md p-1.5 text-text-faint transition-colors hover:bg-bg-hover hover:text-text"
         >
           <GearIcon />
         </button>
-        <span className="ml-1 truncate font-mono text-xs text-text-faint">{project.repoPath}</span>
-        <span className="rounded-md bg-bg-panel px-2 py-0.5 font-mono text-xs text-text-muted">{project.defaultBranch}</span>
+        <span className="ml-1 hidden truncate font-mono text-xs text-text-faint lg:inline">{project.repoPath}</span>
+        <span className="hidden flex-shrink-0 rounded-md bg-bg-panel px-2 py-0.5 font-mono text-xs text-text-muted sm:inline">{project.defaultBranch}</span>
         {project.available === false && (
-          <span className="rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo niedostępne</span>
+          <span className="flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo niedostępne</span>
         )}
         <button
           onClick={openNewTask}
-          className="ml-auto rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover"
+          className="ml-auto flex-shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover sm:px-3.5"
         >
           + Nowy task
         </button>
@@ -545,6 +591,25 @@ function ModalActions({ onClose, onSubmit, disabled, label }: { onClose: () => v
         {label}
       </button>
     </div>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="3" y1="6" x2="21" y2="6" />
+      <line x1="3" y1="12" x2="21" y2="12" />
+      <line x1="3" y1="18" x2="21" y2="18" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
   );
 }
 

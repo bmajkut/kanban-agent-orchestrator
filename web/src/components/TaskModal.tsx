@@ -34,6 +34,7 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
   const [deleteTaskBranches, setDeleteTaskBranches] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [descExpanded, setDescExpanded] = useState(false);
+  const [wsListOpen, setWsListOpen] = useState(false); // drawer listy workspace'ów na małych ekranach
 
   const reload = async () => {
     const ws = await api.listWorkspaces(task.id);
@@ -60,6 +61,7 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
     await reload();
     setSelected(w.id);
     setShowCreate(false);
+    setWsListOpen(false);
   };
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -75,13 +77,22 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
   return (
     <><div className="flex h-full flex-col">
         {/* header */}
-        <div className="border-b border-border px-5 py-3">
-          <button
-            onClick={onClose}
-            className="-ml-2 mb-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
-          >
-            <span className="text-base leading-none">←</span> Wróć do projektu
-          </button>
+        <div className="border-b border-border px-3 py-3 sm:px-5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <button
+              onClick={onClose}
+              className="-ml-2 inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
+            >
+              <span className="text-base leading-none">←</span> Wróć do projektu
+            </button>
+            <button
+              onClick={() => setWsListOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text md:hidden"
+              title="Lista workspace'ów"
+            >
+              <MenuIcon /> Workspaces
+            </button>
+          </div>
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
@@ -125,17 +136,32 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
 
         {error && <div className="bg-status-exited/15 px-5 py-2 text-sm text-status-exited">{error}</div>}
 
-        <div className="flex min-h-0 flex-1">
-          {/* workspaces sidebar */}
-          <div className="flex w-64 flex-col border-r border-border">
+        <div className="relative flex min-h-0 flex-1">
+          {/* backdrop drawera na mobile */}
+          {wsListOpen && (
+            <div className="absolute inset-0 z-20 bg-black/50 md:hidden" onClick={() => setWsListOpen(false)} />
+          )}
+          {/* workspaces sidebar — drawer na małych ekranach, statyczna kolumna na md+ */}
+          <div
+            className={`absolute inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-border bg-bg-elevated transition-transform duration-200 md:static md:z-auto md:translate-x-0 md:bg-transparent ${
+              wsListOpen ? "translate-x-0" : "-translate-x-full"
+            }`}
+          >
             <div className="flex items-center justify-between px-4 py-2">
               <span className="text-xs font-medium uppercase tracking-wide text-text-faint">Workspaces</span>
+              <button
+                onClick={() => setWsListOpen(false)}
+                className="rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-text md:hidden"
+                title="Zamknij listę"
+              >
+                <CloseIcon />
+              </button>
             </div>
             <div className="flex-1 overflow-y-auto px-2">
               {workspaces.map((w) => (
                 <button
                   key={w.id}
-                  onClick={() => setSelected(w.id)}
+                  onClick={() => { setSelected(w.id); setWsListOpen(false); }}
                   className={`mb-1 flex w-full flex-col gap-1 rounded-lg px-3 py-2 text-left ${
                     selected === w.id ? "bg-bg-hover ring-1 ring-border-strong" : "hover:bg-bg-panel"
                   }`}
@@ -581,6 +607,25 @@ function WorkspaceMeta({ workspace }: { workspace: Workspace }) {
         )}
       </div>
     </div>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="3" y1="6" x2="21" y2="6" />
+      <line x1="3" y1="12" x2="21" y2="12" />
+      <line x1="3" y1="18" x2="21" y2="18" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
   );
 }
 
