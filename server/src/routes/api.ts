@@ -133,6 +133,12 @@ api.post("/projects/:id/tasks", async (c) => {
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
 });
 
+api.get("/tasks/:id", (c) => {
+  const t = db.select().from(tasks).where(eq(tasks.id, c.req.param("id"))).get();
+  if (!t) return c.json(err("task nie istnieje"), 404);
+  return c.json(ok(t));
+});
+
 api.patch("/tasks/:id", async (c) => {
   const id = c.req.param("id");
   const body = await c.req.json<{ title?: string; description?: string; stageId?: string; position?: number; priority?: string }>();
@@ -191,6 +197,19 @@ api.get("/workspaces", (c) => {
     .orderBy(desc(sql`coalesce(${lastActivity.lastTs}, ${workspaces.createdAt})`))
     .all();
   return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+});
+
+// Pojedynczy workspace (join przez task → projekt) — do deep-linku po ID (odświeżenie strony).
+api.get("/workspaces/:id", (c) => {
+  const w = db
+    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title, projectName: projects.name })
+    .from(workspaces)
+    .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .where(eq(workspaces.id, c.req.param("id")))
+    .get();
+  if (!w) return c.json(err("workspace nie istnieje"), 404);
+  return c.json(ok({ ...w, live: agentRunner.isAlive(w.id) }));
 });
 
 api.post("/tasks/:id/workspaces", async (c) => {

@@ -23,6 +23,7 @@ export const api = {
   deleteStage: (id: string) => req<boolean>("DELETE", `/stages/${id}`),
   // tasks
   listTasks: (projectId: string) => req<Task[]>("GET", `/projects/${projectId}/tasks`),
+  getTask: (id: string) => req<Task>("GET", `/tasks/${id}`),
   createTask: (projectId: string, t: { title: string; description?: string; stageId?: string; priority?: string }) =>
     req<Task>("POST", `/projects/${projectId}/tasks`, t),
   updateProject: (id: string, patch: { name?: string; defaultBranch?: string }) =>
@@ -33,6 +34,7 @@ export const api = {
   // workspaces
   listWorkspaces: (taskId: string) => req<Workspace[]>("GET", `/tasks/${taskId}/workspaces`),
   listWorkspacesAll: () => req<Workspace[]>("GET", "/workspaces"),
+  getWorkspace: (id: string) => req<Workspace>("GET", `/workspaces/${id}`),
   createWorkspace: (
     taskId: string,
     opts: { name?: string; mode?: "new" | "existing"; branch?: string; baseBranch?: string } = {},

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
+import { navigate, usePath } from "./router.ts";
 import type { Project, Stage, Task, Priority, Workspace } from "./types.ts";
 import { TaskModal } from "./components/TaskModal.tsx";
 import { WorkspaceView } from "./components/WorkspaceView.tsx";
@@ -20,20 +21,34 @@ const PRIORITIES: { value: Priority; label: string; color: string }[] = [
 ];
 const prioMeta = (p: Priority) => PRIORITIES.find((x) => x.value === p) || PRIORITIES[1];
 
+type Route =
+  | { name: "home" }
+  | { name: "project"; projectId: string }
+  | { name: "task"; taskId: string }
+  | { name: "workspace"; workspaceId: string };
+
+function parseRoute(path: string): Route {
+  const seg = path.split("/").filter(Boolean);
+  if (seg[0] === "projects" && seg[1]) return { name: "project", projectId: seg[1] };
+  if (seg[0] === "tasks" && seg[1]) return { name: "task", taskId: seg[1] };
+  if (seg[0] === "workspaces" && seg[1]) return { name: "workspace", workspaceId: seg[1] };
+  return { name: "home" };
+}
+
 export function App() {
+  const route = parseRoute(usePath());
   const [projects, setProjects] = useState<Project[]>([]);
-  const [activeProject, setActiveProject] = useState<string | null>(null);
   const [showNewProject, setShowNewProject] = useState(false);
-  const [viewingTask, setViewingTask] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false); // drawer na małych ekranach
 
-  const loadProjects = async () => {
-    const p = await api.listProjects();
-    setProjects(p);
-    setActiveProject((cur) => cur ?? p[0]?.id ?? null);
+  // Nawigacja + zamknięcie drawera (na mobile klik w sidebarze ma go schować).
+  const navTo = (path: string) => {
+    navigate(path);
+    setSidebarOpen(false);
   };
+
+  const loadProjects = async () => setProjects(await api.listProjects());
 
   useEffect(() => {
     loadProjects();
@@ -55,19 +70,13 @@ export function App() {
     };
   }, []);
 
-  const selectProject = (id: string) => {
-    setActiveProject(id);
-    setActiveWorkspace(null); // powrót do boardu przy zmianie projektu
-    setSidebarOpen(false); // zamknij drawer na mobile
-  };
-
-  const selectWorkspace = (id: string) => {
-    setActiveWorkspace(id);
-    setSidebarOpen(false); // zamknij drawer na mobile
-  };
-
-  const project = projects.find((p) => p.id === activeProject) || null;
-  const workspace = workspaces.find((w) => w.id === activeWorkspace) || null;
+  // Widoki wyprowadzone z URL-a: task chowa sidebar; home = pierwszy projekt (bez własnego URL-a).
+  const viewingTask = route.name === "task";
+  const activeProjectId =
+    route.name === "project" ? route.projectId : route.name === "home" ? projects[0]?.id ?? null : null;
+  const activeWorkspaceId = route.name === "workspace" ? route.workspaceId : null;
+  const project = projects.find((p) => p.id === activeProjectId) || null;
+  const liveWorkspace = activeWorkspaceId ? workspaces.find((w) => w.id === activeWorkspaceId) ?? null : null;
 
   return (
     <div className="flex h-full">
@@ -105,31 +114,34 @@ export function App() {
           + Nowy projekt
         </button>
         <div className="mt-1 flex-1 overflow-y-auto px-2">
-          {projects.map((p) => (
+          {projects.map((p) => {
+            const active = activeProjectId === p.id && route.name !== "workspace";
+            return (
             <button
               key={p.id}
-              onClick={() => selectProject(p.id)}
+              onClick={() => navTo(`/projects/${p.id}`)}
               className={`group relative mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                activeProject === p.id && !activeWorkspace ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                active ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
               }`}
             >
-              {activeProject === p.id && !activeWorkspace && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+              {active && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
               <span className={`h-1.5 w-1.5 rounded-full ${p.available === false ? "bg-status-exited" : "bg-status-running"}`} />
               <span className="truncate">{p.name}</span>
             </button>
-          ))}
+            );
+          })}
           {projects.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak projektów.</p>}
 
           <div className="px-1 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-text-faint">Workspaces</div>
           {workspaces.map((w) => (
             <button
               key={w.id}
-              onClick={() => selectWorkspace(w.id)}
+              onClick={() => navTo(`/workspaces/${w.id}`)}
               className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                activeWorkspace === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                activeWorkspaceId === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
               }`}
             >
-              {activeWorkspace === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+              {activeWorkspaceId === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
               <div className="flex items-center gap-2.5">
                 <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
                 <span className="truncate">{w.name}</span>
@@ -149,15 +161,18 @@ export function App() {
 
       {/* Board */}
       <main className="flex min-w-0 flex-1 flex-col">
-        {workspace ? (
-          <WorkspaceView key={workspace.id} workspace={workspace} onOpenSidebar={() => setSidebarOpen(true)} />
-        ) : project ? (
-          <Board
-            project={project}
-            onProjectChanged={loadProjects}
-            onViewingTaskChange={setViewingTask}
+        {route.name === "task" ? (
+          <TaskRoute key={route.taskId} taskId={route.taskId} />
+        ) : route.name === "workspace" ? (
+          <WorkspaceRoute
+            key={route.workspaceId}
+            workspaceId={route.workspaceId}
+            live={liveWorkspace}
             onOpenSidebar={() => setSidebarOpen(true)}
           />
+        ) : project ? (
+          <Board key={project.id} project={project} onProjectChanged={loadProjects} onOpenSidebar={() => setSidebarOpen(true)} />
+
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-text-muted">
             <button
@@ -181,7 +196,7 @@ export function App() {
           onCreated={async (id) => {
             setShowNewProject(false);
             await loadProjects();
-            setActiveProject(id);
+            navigate(`/projects/${id}`);
           }}
         />
       )}
@@ -189,20 +204,81 @@ export function App() {
   );
 }
 
+// Widok taska pod własnym URL-em (/tasks/:id) — ładuje task + stage'e projektu po odświeżeniu.
+function TaskRoute({ taskId }: { taskId: string }) {
+  const [task, setTask] = useState<Task | null>(null);
+  const [stages, setStages] = useState<Stage[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTask(null);
+    setError(null);
+    api
+      .getTask(taskId)
+      .then(async (t) => {
+        if (cancelled) return;
+        setTask(t);
+        setStages(await api.listStages(t.projectId));
+      })
+      .catch((e) => !cancelled && setError(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId]);
+
+  if (error) return <RouteMessage>Nie znaleziono taska (mógł zostać usunięty).</RouteMessage>;
+  if (!task) return <RouteMessage>Ładowanie taska…</RouteMessage>;
+  return <TaskModal task={task} stages={stages} onClose={() => navigate(`/projects/${task.projectId}`)} />;
+}
+
+// Widok workspace'a pod własnym URL-em (/workspaces/:id). Preferuje obiekt z globalnej listy
+// (żywe statusy co 4 s); gdy go tam nie ma (np. świeże odświeżenie) — dociąga po ID.
+function WorkspaceRoute({
+  workspaceId,
+  live,
+  onOpenSidebar,
+}: {
+  workspaceId: string;
+  live: Workspace | null;
+  onOpenSidebar: () => void;
+}) {
+  const [fetched, setFetched] = useState<Workspace | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const hasLive = !!live;
+
+  useEffect(() => {
+    if (hasLive) return;
+    let cancelled = false;
+    api
+      .getWorkspace(workspaceId)
+      .then((w) => !cancelled && setFetched(w))
+      .catch((e) => !cancelled && setError(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, hasLive]);
+
+  const workspace = live ?? fetched;
+  if (!workspace) return <RouteMessage>{error ? "Nie znaleziono workspace'a." : "Ładowanie workspace'a…"}</RouteMessage>;
+  return <WorkspaceView workspace={workspace} onOpenSidebar={onOpenSidebar} />;
+}
+
+function RouteMessage({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-1 items-center justify-center text-text-muted">{children}</div>;
+}
+
 function Board({
   project,
   onProjectChanged,
-  onViewingTaskChange,
   onOpenSidebar,
 }: {
   project: Project;
   onProjectChanged: () => void;
-  onViewingTaskChange: (viewing: boolean) => void;
   onOpenSidebar: () => void;
 }) {
   const [stages, setStages] = useState<Stage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [openTask, setOpenTask] = useState<Task | null>(null);
   const [dragTask, setDragTask] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
@@ -218,12 +294,6 @@ function Board({
     load();
   }, [project.id]);
 
-  useEffect(() => {
-    onViewingTaskChange(!!openTask);
-  }, [openTask, onViewingTaskChange]);
-
-  useEffect(() => () => onViewingTaskChange(false), [onViewingTaskChange]);
-
   const moveTask = async (taskId: string, stageId: string) => {
     setTasks((ts) => ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)));
     await api.updateTask(taskId, { stageId });
@@ -234,11 +304,6 @@ function Board({
     const s = stages.length ? stages : await load();
     setNewTaskStage(s[0]?.id ?? null);
   };
-
-  // Otwarty task = pełny widok zamiast boardu (z przyciskiem „Wróć do projektu").
-  if (openTask) {
-    return <TaskModal task={openTask} stages={stages} onClose={() => { setOpenTask(null); load(); }} />;
-  }
 
   return (
     <>
@@ -309,7 +374,7 @@ function Board({
                       key={t.id}
                       draggable
                       onDragStart={() => setDragTask(t.id)}
-                      onClick={() => setOpenTask(t)}
+                      onClick={() => navigate(`/tasks/${t.id}`)}
                       className="group cursor-pointer overflow-hidden rounded-lg border border-border bg-bg-panel transition-all hover:border-border-strong hover:bg-bg-hover"
                     >
                       <div className="flex">
