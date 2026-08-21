@@ -2,43 +2,43 @@
 
 ## Purpose
 
-Zarządzanie projektami w Agent Board: tworzenie, edycja i usuwanie projektów powiązanych z lokalnym repozytorium git oraz walidacja dostępności gita i ścieżki repo.
+Project management in Agent Board: creating, editing, and deleting projects linked to a local git repository, plus validating the availability of git and the repo path.
 
 ## Requirements
 
-### Requirement: Tworzenie projektu z katalogiem repo
+### Requirement: Create a project with a repo directory
 
-System SHALL umożliwiać utworzenie projektu z nazwą, ścieżką do katalogu repozytorium na dysku (`repo_path`) oraz gałęzią bazową (`default_branch`).
+System SHALL allow creating a project with a name, a path to a repository directory on disk (`repo_path`), and a base branch (`default_branch`).
 
-#### Scenario: Utworzenie poprawnego projektu
+#### Scenario: Create a valid project
 
-- **WHEN** użytkownik podaje nazwę, istniejącą ścieżkę będącą repozytorium git oraz nazwę istniejącej gałęzi
-- **THEN** system zapisuje projekt w bazie i pokazuje go na liście projektów
+- **WHEN** the user provides a name, an existing path that is a git repository, and the name of an existing branch
+- **THEN** the system saves the project in the database and shows it in the project list
 
-#### Scenario: Ścieżka nie jest repozytorium git
+#### Scenario: Path is not a git repository
 
-- **WHEN** użytkownik podaje ścieżkę, która nie zawiera repozytorium git
-- **THEN** system odrzuca utworzenie i komunikuje, że katalog nie jest repozytorium git
+- **WHEN** the user provides a path that does not contain a git repository
+- **THEN** the system rejects the creation and reports that the directory is not a git repository
 
-#### Scenario: Gałąź bazowa nie istnieje
+#### Scenario: Base branch does not exist
 
-- **WHEN** użytkownik podaje `default_branch`, której nie ma w repozytorium
-- **THEN** system odrzuca utworzenie i komunikuje brak gałęzi
+- **WHEN** the user provides a `default_branch` that doesn't exist in the repository
+- **THEN** the system rejects the creation and reports the missing branch
 
-### Requirement: Edycja i usuwanie projektu
+### Requirement: Edit and delete a project
 
-System SHALL umożliwiać edycję nazwy i `default_branch` projektu oraz usunięcie projektu.
+System SHALL allow editing a project's name and `default_branch`, and deleting a project.
 
-#### Scenario: Usunięcie projektu z taskami
+#### Scenario: Delete a project with tasks
 
-- **WHEN** użytkownik usuwa projekt, który ma taski i workspace’y
-- **THEN** system prosi o potwierdzenie i po potwierdzeniu usuwa projekt wraz z powiązanymi taskami; istniejące worktree muszą zostać usunięte z dysku przed usunięciem rekordów
+- **WHEN** the user deletes a project that has tasks and workspaces
+- **THEN** the system asks for confirmation and, once confirmed, deletes the project along with its tasks; existing worktrees must be removed from disk before the records are deleted
 
-### Requirement: Walidacja dostępności gita i repo
+### Requirement: Validate git and repo availability
 
-System SHALL przy starcie pracy z projektem zweryfikować, że `repo_path` nadal istnieje i jest repozytorium git.
+System SHALL verify, when starting work on a project, that `repo_path` still exists and is a git repository.
 
-#### Scenario: Katalog repo zniknął
+#### Scenario: Repo directory is gone
 
-- **WHEN** `repo_path` projektu nie istnieje już na dysku
-- **THEN** system oznacza projekt jako niedostępny i blokuje tworzenie nowych workspace’ów do czasu naprawy ścieżki
+- **WHEN** a project's `repo_path` no longer exists on disk
+- **THEN** the system marks the project as unavailable and blocks creating new workspaces until the path is fixed

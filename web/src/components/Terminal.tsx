@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
-// Żywy terminal agenta: WebSocket <-> PTY, z replay bufora po stronie serwera.
+// Live agent terminal: WebSocket <-> PTY, with server-side buffer replay.
 export function Terminal({ workspaceId }: { workspaceId: string }) {
   const ref = useRef<HTMLDivElement>(null);
 

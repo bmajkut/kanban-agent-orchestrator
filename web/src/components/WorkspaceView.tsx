@@ -11,17 +11,17 @@ const STATUS_COLOR: Record<string, string> = {
   exited: "bg-status-exited",
 };
 const STATUS_LABEL: Record<string, string> = {
-  idle: "bezczynny",
-  running: "działa",
-  "waiting-for-input": "czeka na input",
-  exited: "zakończony",
+  idle: "idle",
+  running: "running",
+  "waiting-for-input": "waiting for input",
+  exited: "exited",
 };
 
-// Podgląd pojedynczego workspace'a (terminal + diff) wybranego z sidebara — bez wchodzenia w task.
+// Preview of a single workspace (terminal + diff) selected from the sidebar — without opening its task.
 export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspace; onOpenSidebar?: () => void }) {
   const [tab, setTab] = useState<"terminal" | "diff">("terminal");
 
-  // Po wejściu w workspace startujemy/wznawiamy sesję agenta, by terminal był żywy.
+  // On entering the workspace, start/resume the agent session so the terminal is live.
   useEffect(() => {
     if (workspace.status === "active") api.startSession(workspace.id).catch(() => {});
     setTab("terminal");
@@ -33,7 +33,7 @@ export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspa
         {onOpenSidebar && (
           <button
             onClick={onOpenSidebar}
-            title="Pokaż panel"
+            title="Show panel"
             className="-ml-1 flex-shrink-0 rounded-md p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text md:hidden"
           >
             <MenuIcon />
@@ -56,7 +56,7 @@ export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspa
       <div className="min-h-0 flex-1">
         {workspace.status === "archived" ? (
           <div className="p-8 text-center text-text-muted">
-            Workspace zarchiwizowany (worktree usunięty z dysku). Otwórz task, aby go wznowić.
+            Workspace archived (worktree removed from disk). Open its task to resume it.
           </div>
         ) : tab === "terminal" ? (
           <Terminal key={workspace.id} workspaceId={workspace.id} />

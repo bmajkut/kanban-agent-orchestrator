@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-// Minimalny router oparty na History API — bez zależności. Każdy widok (projekt / task /
-// workspace) ma własny URL, więc odświeżenie strony przywraca stan zamiast go zamykać.
+// Minimal History-API-based router — no dependencies. Every view (project / task /
+// workspace) has its own URL, so refreshing the page restores state instead of losing it.
 
 const listeners = new Set<() => void>();
 

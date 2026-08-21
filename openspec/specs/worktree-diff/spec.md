@@ -2,34 +2,34 @@
 
 ## Purpose
 
-Podgląd diffa zmian workspace’a względem gałęzi bazowej, z podziałem na pliki i wydajnym renderowaniem przy dużej liczbie plików.
+Diff preview of a workspace's changes against its base branch, split by file, with efficient rendering for a large number of files.
 
 ## Requirements
 
-### Requirement: Podgląd diffa worktree względem gałęzi bazowej
+### Requirement: Worktree diff preview against the base branch
 
-System SHALL pokazywać diff zmian workspace’a względem jego gałęzi bazowej (`base...HEAD`), z podziałem na pliki.
+System SHALL show the diff of a workspace's changes against its base branch (`base...HEAD`), split by file.
 
-#### Scenario: Wyświetlenie diffa
+#### Scenario: Display the diff
 
-- **WHEN** użytkownik otwiera widok diffa workspace’a
-- **THEN** system liczy diff `base_branch...HEAD` w katalogu worktree i renderuje go z podziałem na zmienione pliki
+- **WHEN** the user opens a workspace's diff view
+- **THEN** the system computes the `base_branch...HEAD` diff in the worktree directory and renders it split by changed file
 
-#### Scenario: Brak zmian
+#### Scenario: No changes
 
-- **WHEN** workspace nie ma zmian względem gałęzi bazowej
-- **THEN** system pokazuje czytelny stan „brak zmian"
+- **WHEN** a workspace has no changes relative to its base branch
+- **THEN** the system shows a clear "no changes" state
 
-#### Scenario: Niezacommitowane zmiany w worktree
+#### Scenario: Uncommitted changes in the worktree
 
-- **WHEN** w worktree są zmiany niezacommitowane (working tree / staging)
-- **THEN** system uwzględnia je w podglądzie diffa, tak aby odzwierciedlać faktyczny stan pracy agenta
+- **WHEN** the worktree has uncommitted changes (working tree / staging)
+- **THEN** the system includes them in the diff preview, so it reflects the agent's actual work in progress
 
-### Requirement: Wydajność diffa dla wielu plików
+### Requirement: Diff performance for many files
 
-System SHALL renderować diff w sposób użyteczny także przy dużej liczbie zmienionych plików (np. wirtualizacja listy), bez zacinania interfejsu.
+System SHALL render the diff usefully even with a large number of changed files (e.g. list virtualization), without freezing the UI.
 
-#### Scenario: Duży diff
+#### Scenario: Large diff
 
-- **WHEN** diff obejmuje wiele plików
-- **THEN** interfejs pozostaje responsywny, a pliki ładują/renderują się stopniowo
+- **WHEN** the diff spans many files
+- **THEN** the UI stays responsive, and files load/render progressively

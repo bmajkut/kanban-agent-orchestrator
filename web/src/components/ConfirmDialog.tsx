@@ -1,11 +1,11 @@
 import { useState } from "react";
 
-// Dedykowany modal potwierdzenia — zastępuje window.confirm/prompt.
+// Dedicated confirmation modal — replaces window.confirm/prompt.
 export function ConfirmDialog({
   title,
   body,
-  confirmLabel = "Potwierdź",
-  cancelLabel = "Anuluj",
+  confirmLabel = "Confirm",
+  cancelLabel = "Cancel",
   danger = false,
   onConfirm,
   onCancel,

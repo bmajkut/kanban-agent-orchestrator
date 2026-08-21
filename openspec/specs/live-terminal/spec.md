@@ -2,39 +2,39 @@
 
 ## Purpose
 
-Dwukierunkowy terminal na żywo w przeglądarce: strumieniowanie wyjścia/wejścia procesu agenta przez WebSocket oraz buforowanie logów z replayem po reconnect.
+A bidirectional live terminal in the browser: streaming the agent process's output/input over WebSocket, plus log buffering with replay on reconnect.
 
 ## Requirements
 
-### Requirement: Dwukierunkowy strumień terminala przez WebSocket
+### Requirement: Bidirectional terminal stream over WebSocket
 
-System SHALL strumieniować wyjście procesu agenta (stdout/stderr PTY) do terminala w przeglądarce (xterm.js) oraz przekazywać wejście użytkownika (stdin) i zdarzenia zmiany rozmiaru z powrotem do PTY, w czasie rzeczywistym.
+System SHALL stream the agent process's output (PTY stdout/stderr) to the browser terminal (xterm.js) and forward the user's input (stdin) and resize events back to the PTY, in real time.
 
-#### Scenario: Wyświetlenie wyjścia na żywo
+#### Scenario: Live output display
 
-- **WHEN** proces agenta wypisuje dane na wyjście
-- **THEN** dane są przesyłane przez WebSocket i renderowane w terminalu przeglądarki bez odświeżania strony
+- **WHEN** the agent process writes output
+- **THEN** the data is sent over WebSocket and rendered in the browser terminal without a page refresh
 
-#### Scenario: Interakcja z agentem
+#### Scenario: Interacting with the agent
 
-- **WHEN** użytkownik wpisuje tekst w terminalu przeglądarki
-- **THEN** wejście jest przekazywane do `pty.write`, a agent reaguje jak w lokalnym terminalu (interakcja jak w vibe-kanban)
+- **WHEN** the user types in the browser terminal
+- **THEN** the input is forwarded to `pty.write`, and the agent responds as it would in a local terminal (interaction like vibe-kanban)
 
-#### Scenario: Zmiana rozmiaru terminala
+#### Scenario: Resizing the terminal
 
-- **WHEN** użytkownik zmienia rozmiar okna terminala
-- **THEN** system przekazuje nowe wymiary (cols/rows) do PTY, aby układ wyjścia pozostał poprawny
+- **WHEN** the user resizes the terminal window
+- **THEN** the system forwards the new dimensions (cols/rows) to the PTY so the output layout stays correct
 
-### Requirement: Bufor logów i replay po reconnect
+### Requirement: Log buffer and replay on reconnect
 
-System SHALL buforować wyjście terminala (`terminal_logs`) tak, aby po ponownym otwarciu workspace’a lub odświeżeniu strony użytkownik zobaczył dotychczasową historię, a nie pusty ekran.
+System SHALL buffer terminal output (`terminal_logs`) so that reopening a workspace or refreshing the page shows the user the history so far, not a blank screen.
 
-#### Scenario: Replay po odświeżeniu
+#### Scenario: Replay after refresh
 
-- **WHEN** użytkownik odświeża stronę lub wraca do aktywnego workspace’a
-- **THEN** system odtwarza zbuforowane wyjście terminala do bieżącego momentu, a następnie kontynuuje strumień na żywo
+- **WHEN** the user refreshes the page or returns to an active workspace
+- **THEN** the system replays the buffered terminal output up to the current point, then continues the live stream
 
-#### Scenario: Reconnect WebSocket
+#### Scenario: WebSocket reconnect
 
-- **WHEN** połączenie WebSocket zostaje zerwane i ponownie nawiązane
-- **THEN** system wznawia strumień bez utraty wyjścia wyprodukowanego w trakcie rozłączenia (z bufora)
+- **WHEN** the WebSocket connection drops and reconnects
+- **THEN** the system resumes the stream without losing output produced while disconnected (from the buffer)

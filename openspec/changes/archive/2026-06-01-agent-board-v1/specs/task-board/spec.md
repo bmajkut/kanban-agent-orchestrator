@@ -1,43 +1,43 @@
 ## ADDED Requirements
 
-### Requirement: Definiowalne etapy (kolumny) kanban per projekt
+### Requirement: Configurable kanban stages (columns) per project
 
-System SHALL pozwalać na definiowanie uporządkowanych etapów (kolumn) per projekt; nowy projekt SHALL otrzymywać domyślny zestaw kanban (np. Todo, In Progress, In Review, Done).
+System SHALL allow defining an ordered set of stages (columns) per project; a new project SHALL receive a default kanban set (e.g. Todo, In Progress, In Review, Done).
 
-#### Scenario: Domyślne etapy nowego projektu
+#### Scenario: Default stages for a new project
 
-- **WHEN** powstaje nowy projekt
-- **THEN** system tworzy domyślne etapy kanban w ustalonej kolejności
+- **WHEN** a new project is created
+- **THEN** the system creates the default kanban stages in a fixed order
 
-#### Scenario: Dodanie, zmiana nazwy i kolejności etapów
+#### Scenario: Add, rename, and reorder stages
 
-- **WHEN** użytkownik dodaje etap, zmienia jego nazwę lub kolejność
-- **THEN** system zapisuje zmiany i odzwierciedla nową strukturę kolumn na boardzie
+- **WHEN** the user adds a stage, renames it, or reorders it
+- **THEN** the system saves the changes and reflects the new column structure on the board
 
-#### Scenario: Usunięcie etapu zawierającego taski
+#### Scenario: Delete a stage containing tasks
 
-- **WHEN** użytkownik usuwa etap, w którym są taski
-- **THEN** system wymaga przeniesienia tasków do innego etapu albo blokuje usunięcie
+- **WHEN** the user deletes a stage that contains tasks
+- **THEN** the system requires moving the tasks to another stage first, or blocks the deletion
 
-### Requirement: Taski na boardzie
+### Requirement: Tasks on the board
 
-System SHALL umożliwiać tworzenie, edycję i usuwanie tasków z tytułem i opisem; task MUST należeć do dokładnie jednego etapu.
+System SHALL allow creating, editing, and deleting tasks with a title and description; a task MUST belong to exactly one stage.
 
-#### Scenario: Utworzenie taska
+#### Scenario: Create a task
 
-- **WHEN** użytkownik tworzy task w projekcie
-- **THEN** system zapisuje task z tytułem, opisem i przypisuje go do wskazanego (domyślnie pierwszego) etapu
+- **WHEN** the user creates a task in a project
+- **THEN** the system saves the task with a title and description, and assigns it to the specified (default: first) stage
 
-#### Scenario: Przeniesienie taska między etapami
+#### Scenario: Move a task between stages
 
-- **WHEN** użytkownik przenosi task do innego etapu (np. drag&drop)
-- **THEN** system aktualizuje `stage_id` taska i zachowuje jego kolejność w nowej kolumnie
+- **WHEN** the user moves a task to another stage (e.g. drag and drop)
+- **THEN** the system updates the task's `stage_id` and preserves its position within the new column
 
-### Requirement: Rozdzielenie etapu od stanu runtime workspace’a
+### Requirement: Decoupling stage from workspace runtime state
 
-System SHALL traktować etap kanban taska (`stage_id`) i stan runtime workspace’a jako dwie niezależne osie; zmiana stanu agenta NIE MUSI automatycznie zmieniać etapu taska.
+System SHALL treat a task's kanban stage (`stage_id`) and its workspace's runtime state as two independent axes; a change in agent state does NOT need to automatically change the task's stage.
 
-#### Scenario: Agent zmienia stan, etap pozostaje
+#### Scenario: Agent changes state, stage stays put
 
-- **WHEN** workspace taska zmienia `runtime_status` (np. z running na waiting-for-input)
-- **THEN** etap taska na kanbanie pozostaje bez zmian, dopóki użytkownik sam go nie przeniesie
+- **WHEN** a task's workspace changes `runtime_status` (e.g. from running to waiting-for-input)
+- **THEN** the task's kanban stage remains unchanged until the user moves it themselves

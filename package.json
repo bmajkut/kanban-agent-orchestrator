@@ -1,7 +1,7 @@
 {
   "name": "agent-board",
   "version": "0.1.0",
-  "description": "Lokalny orchestrator sesji agentów AI (Claude Code) nad gitem — alternatywa dla vibe-kanban",
+  "description": "Local orchestrator for AI coding agent (Claude Code) sessions on top of git — an alternative to vibe-kanban",
   "type": "module",
   "bin": {
     "agent-board": "./bin/agent-board.mjs"
