@@ -5,6 +5,11 @@ import type { Project, Stage, Task, Priority, Workspace } from "./types.ts";
 import { TaskModal } from "./components/TaskModal.tsx";
 import { WorkspaceView } from "./components/WorkspaceView.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
+import { DirectoryBrowser } from "./components/DirectoryBrowser.tsx";
+import { AccordionSection } from "./components/AccordionSection.tsx";
+import { WorkspaceActionsMenu } from "./components/WorkspaceActionsMenu.tsx";
+import { useSidebarWidth } from "./useSidebarWidth.ts";
+import { useAgentTypes } from "./useAgentTypes.ts";
 
 const WS_STATUS_COLOR: Record<string, string> = {
   idle: "bg-status-idle",
@@ -14,10 +19,10 @@ const WS_STATUS_COLOR: Record<string, string> = {
 };
 
 const PRIORITIES: { value: Priority; label: string; color: string }[] = [
-  { value: "low", label: "Niski", color: "bg-prio-low" },
-  { value: "medium", label: "Średni", color: "bg-prio-medium" },
-  { value: "high", label: "Wysoki", color: "bg-prio-high" },
-  { value: "urgent", label: "Pilny", color: "bg-prio-urgent" },
+  { value: "low", label: "Low", color: "bg-prio-low" },
+  { value: "medium", label: "Medium", color: "bg-prio-medium" },
+  { value: "high", label: "High", color: "bg-prio-high" },
+  { value: "urgent", label: "Urgent", color: "bg-prio-urgent" },
 ];
 const prioMeta = (p: Priority) => PRIORITIES.find((x) => x.value === p) || PRIORITIES[1];
 
@@ -40,9 +45,17 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [showNewProject, setShowNewProject] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
-  const [sidebarOpen, setSidebarOpen] = useState(false); // drawer na małych ekranach
+  const [sidebarOpen, setSidebarOpen] = useState(false); // drawer on small screens
+  const [projectsSectionOpen, setProjectsSectionOpen] = useState(true); // sidebar accordion
+  const [workspacesSectionOpen, setWorkspacesSectionOpen] = useState(true); // sidebar accordion
+  const [wsMenuFor, setWsMenuFor] = useState<string | null>(null); // workspace id whose "..." menu is open
+  const [wsActionTarget, setWsActionTarget] = useState<Workspace | null>(null); // workspace targeted by archive/delete
+  const [showWsArchive, setShowWsArchive] = useState(false);
+  const [showWsDelete, setShowWsDelete] = useState(false);
+  const [wsDeleteBranch, setWsDeleteBranch] = useState(false);
+  const { width: sidebarWidth, startResize: startSidebarResize } = useSidebarWidth("agent-board:project-sidebar-width", 240);
 
-  // Nawigacja + zamknięcie drawera (na mobile klik w sidebarze ma go schować).
+  // Navigation + closing the drawer (on mobile, clicking a sidebar item should hide it).
   const navTo = (path: string) => {
     navigate(path);
     setSidebarOpen(false);
@@ -54,7 +67,13 @@ export function App() {
     loadProjects();
   }, []);
 
-  // Wszystkie aktywne workspace'y (ponad projektami) — odświeżane co 4 s dla statusów runtime.
+  // All active workspaces (across projects) — refreshed every 4s for runtime statuses.
+  const loadWorkspaces = () =>
+    api
+      .listWorkspacesAll()
+      .then((ws) => setWorkspaces(ws))
+      .catch(() => setWorkspaces([]));
+
   useEffect(() => {
     let cancelled = false;
     const load = () =>
@@ -70,7 +89,16 @@ export function App() {
     };
   }, []);
 
-  // Widoki wyprowadzone z URL-a: task chowa sidebar; home = pierwszy projekt (bez własnego URL-a).
+  const wsAct = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await loadWorkspaces();
+    } catch {
+      /* transient — the next 4s poll will reconcile the list either way */
+    }
+  };
+
+  // Views derived from the URL: task hides the sidebar; home = first project (has no URL of its own).
   const viewingTask = route.name === "task";
   const activeProjectId =
     route.name === "project" ? route.projectId : route.name === "home" ? projects[0]?.id ?? null : null;
@@ -80,16 +108,17 @@ export function App() {
 
   return (
     <div className="flex h-full">
-      {/* Project sidebar — ukrywany podczas przeglądania taska i jego workspace'a.
-          Na małych ekranach to chowany drawer (fixed + translate), na md+ statyczna kolumna. */}
+      {/* Project sidebar — hidden while viewing a task and its workspace.
+          On small screens it's a collapsible drawer (fixed + translate), on md+ a static column. */}
       {!viewingTask && (
       <>
-      {/* backdrop tylko na mobile, gdy drawer otwarty */}
+      {/* backdrop only on mobile, when the drawer is open */}
       {sidebarOpen && (
         <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-border bg-bg-elevated transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${
+        style={{ width: sidebarWidth }}
+        className={`fixed inset-y-0 left-0 z-40 flex max-w-[90vw] flex-col overflow-y-auto border-r border-border bg-bg-elevated transition-transform duration-200 md:static md:z-auto md:translate-x-0 md:transition-none ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -97,7 +126,7 @@ export function App() {
           <button
             onClick={() => setSidebarOpen(false)}
             className="-ml-1 rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-text md:hidden"
-            title="Zamknij panel"
+            title="Close panel"
           >
             <CloseIcon />
           </button>
@@ -106,56 +135,84 @@ export function App() {
           </div>
           <span className="font-semibold tracking-tight">agent-board</span>
         </div>
-        <div className="px-4 pb-1 text-xs font-medium uppercase tracking-wider text-text-faint">Projekty</div>
-        <button
-          onClick={() => setShowNewProject(true)}
-          className="mx-2 mt-1 rounded-lg border border-border px-3 py-2 text-sm text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
-        >
-          + Nowy projekt
-        </button>
-        <div className="mt-1 flex-1 overflow-y-auto px-2">
-          {projects.map((p) => {
-            const active = activeProjectId === p.id && route.name !== "workspace";
-            return (
-            <button
-              key={p.id}
-              onClick={() => navTo(`/projects/${p.id}`)}
-              className={`group relative mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                active ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
-              }`}
-            >
-              {active && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
-              <span className={`h-1.5 w-1.5 rounded-full ${p.available === false ? "bg-status-exited" : "bg-status-running"}`} />
-              <span className="truncate">{p.name}</span>
-            </button>
-            );
-          })}
-          {projects.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak projektów.</p>}
 
-          <div className="px-1 pb-1 pt-4 text-xs font-medium uppercase tracking-wider text-text-faint">Workspaces</div>
-          {workspaces.map((w) => (
+        <AccordionSection title="Projects" open={projectsSectionOpen} onToggle={() => setProjectsSectionOpen((v) => !v)}>
+          <div className="px-2 pb-2">
             <button
-              key={w.id}
-              onClick={() => navTo(`/workspaces/${w.id}`)}
-              className={`group relative mb-0.5 flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                activeWorkspaceId === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
-              }`}
+              onClick={() => setShowNewProject(true)}
+              className="mb-1 w-full rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
             >
-              {activeWorkspaceId === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
-              <div className="flex items-center gap-2.5">
-                <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
-                <span className="truncate">{w.name}</span>
-              </div>
-              <span className="truncate pl-4 text-[11px] text-text-faint">
-                {w.projectName && <span className="text-accent/70">{w.projectName}</span>}
-                {w.projectName && " · "}
-                <span className="font-mono">{w.branch}</span>
-              </span>
+              + New project
             </button>
-          ))}
-          {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">Brak aktywnych workspace'ów.</p>}
-        </div>
+            {projects.map((p) => {
+              const active = activeProjectId === p.id && route.name !== "workspace";
+              return (
+              <button
+                key={p.id}
+                onClick={() => navTo(`/projects/${p.id}`)}
+                className={`group relative mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                  active ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                }`}
+              >
+                {active && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+                <span className={`h-1.5 w-1.5 rounded-full ${p.available === false ? "bg-status-exited" : "bg-status-running"}`} />
+                <span className="truncate">{p.name}</span>
+              </button>
+              );
+            })}
+            {projects.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">No projects.</p>}
+          </div>
+        </AccordionSection>
+
+        <AccordionSection
+          title={`Workspaces (${workspaces.length})`}
+          open={workspacesSectionOpen}
+          onToggle={() => setWorkspacesSectionOpen((v) => !v)}
+        >
+          <div className="px-2 pb-2">
+            {workspaces.map((w) => (
+              <div key={w.id} className="group relative mb-0.5">
+                <button
+                  onClick={() => navTo(`/workspaces/${w.id}`)}
+                  className={`flex w-full flex-col gap-0.5 rounded-lg py-2 pl-3 pr-8 text-left text-sm transition-colors ${
+                    activeWorkspaceId === w.id ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-panel hover:text-text"
+                  }`}
+                >
+                  {activeWorkspaceId === w.id && <span className="absolute left-0 top-1.5 h-[calc(100%-12px)] w-0.5 rounded-full bg-accent" />}
+                  <div className="flex items-center gap-2.5">
+                    <span className={`h-1.5 w-1.5 flex-shrink-0 rounded-full ${WS_STATUS_COLOR[w.runtimeStatus] ?? "bg-status-idle"}`} />
+                    <span className="truncate">{w.name}</span>
+                  </div>
+                  <span className="truncate pl-4 text-[11px] text-text-faint">
+                    {w.projectName && <span className="text-accent/70">{w.projectName}</span>}
+                    {w.projectName && " · "}
+                    <span className="font-mono">{w.branch}</span>
+                  </span>
+                </button>
+                <WorkspaceActionsMenu
+                  workspace={w}
+                  open={wsMenuFor === w.id}
+                  onToggle={() => setWsMenuFor((cur) => (cur === w.id ? null : w.id))}
+                  onArchive={() => { setWsActionTarget(w); setShowWsArchive(true); setWsMenuFor(null); }}
+                  onResume={() => { setWsMenuFor(null); wsAct(() => api.resumeWorkspace(w.id)); }}
+                  onDelete={() => { setWsActionTarget(w); setWsDeleteBranch(false); setShowWsDelete(true); setWsMenuFor(null); }}
+                />
+              </div>
+            ))}
+            {workspaces.length === 0 && <p className="px-3 py-3 text-sm text-text-muted">No active workspaces.</p>}
+          </div>
+        </AccordionSection>
       </aside>
+
+      {/* sidebar resize handle — on md+ the aside is a normal flex column, so this sits as a
+          plain flex sibling right on the border between it and the board; no manual positioning needed. */}
+      <div
+        onMouseDown={startSidebarResize}
+        title="Drag to resize"
+        className="hidden w-1.5 flex-shrink-0 cursor-col-resize md:block"
+      >
+        <div className="mx-auto h-full w-px bg-transparent transition-colors hover:bg-accent/50" />
+      </div>
       </>
       )}
 
@@ -178,13 +235,13 @@ export function App() {
             <button
               onClick={() => setSidebarOpen(true)}
               className="absolute left-3 top-3 rounded-md border border-border p-2 text-text-muted hover:bg-bg-hover hover:text-text md:hidden"
-              title="Pokaż panel"
+              title="Show panel"
             >
               <MenuIcon />
             </button>
-            <div className="text-lg">Brak aktywnego projektu</div>
+            <div className="text-lg">No active project</div>
             <button onClick={() => setShowNewProject(true)} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover">
-              + Nowy projekt
+              + New project
             </button>
           </div>
         )}
@@ -200,11 +257,52 @@ export function App() {
           }}
         />
       )}
+
+      {showWsArchive && wsActionTarget && (
+        <ConfirmDialog
+          title={`Archive workspace "${wsActionTarget.name}"?`}
+          body={
+            <>
+              The worktree will be removed from disk (freeing up space), but the agent conversation history will be kept. You can <b>Resume</b> at any time — the worktree will be recreated on the same branch and the session reattached.
+            </>
+          }
+          confirmLabel="Archive"
+          onCancel={() => setShowWsArchive(false)}
+          onConfirm={async () => {
+            await wsAct(() => api.archiveWorkspace(wsActionTarget.id));
+            setShowWsArchive(false);
+          }}
+        />
+      )}
+      {showWsDelete && wsActionTarget && (
+        <ConfirmDialog
+          danger
+          title={`Delete workspace "${wsActionTarget.name}"?`}
+          body={
+            <>
+              The worktree will be removed from disk, and the agent conversation history (terminal logs + Claude session) will be deleted. This action cannot be undone.
+            </>
+          }
+          confirmLabel="Delete workspace"
+          onCancel={() => setShowWsDelete(false)}
+          onConfirm={async () => {
+            await wsAct(() => api.deleteWorkspace(wsActionTarget.id, wsDeleteBranch));
+            setShowWsDelete(false);
+          }}
+        >
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-bg-panel px-3 py-2.5 text-sm">
+            <input type="checkbox" checked={wsDeleteBranch} onChange={(e) => setWsDeleteBranch(e.target.checked)} className="h-4 w-4 accent-status-exited" />
+            <span>
+              Also delete branch <span className="font-mono text-text">{wsActionTarget.branch}</span>
+            </span>
+          </label>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
 
-// Widok taska pod własnym URL-em (/tasks/:id) — ładuje task + stage'e projektu po odświeżeniu.
+// Task view under its own URL (/tasks/:id) — loads the task + project stages on refresh.
 function TaskRoute({ taskId }: { taskId: string }) {
   const [task, setTask] = useState<Task | null>(null);
   const [stages, setStages] = useState<Stage[]>([]);
@@ -227,13 +325,13 @@ function TaskRoute({ taskId }: { taskId: string }) {
     };
   }, [taskId]);
 
-  if (error) return <RouteMessage>Nie znaleziono taska (mógł zostać usunięty).</RouteMessage>;
-  if (!task) return <RouteMessage>Ładowanie taska…</RouteMessage>;
+  if (error) return <RouteMessage>Task not found (it may have been deleted).</RouteMessage>;
+  if (!task) return <RouteMessage>Loading task…</RouteMessage>;
   return <TaskModal task={task} stages={stages} onClose={() => navigate(`/projects/${task.projectId}`)} />;
 }
 
-// Widok workspace'a pod własnym URL-em (/workspaces/:id). Preferuje obiekt z globalnej listy
-// (żywe statusy co 4 s); gdy go tam nie ma (np. świeże odświeżenie) — dociąga po ID.
+// Workspace view under its own URL (/workspaces/:id). Prefers the object from the global list
+// (live statuses every 4s); when it's not there yet (e.g. a fresh page load) — fetches it by ID.
 function WorkspaceRoute({
   workspaceId,
   live,
@@ -260,7 +358,7 @@ function WorkspaceRoute({
   }, [workspaceId, hasLive]);
 
   const workspace = live ?? fetched;
-  if (!workspace) return <RouteMessage>{error ? "Nie znaleziono workspace'a." : "Ładowanie workspace'a…"}</RouteMessage>;
+  if (!workspace) return <RouteMessage>{error ? "Workspace not found." : "Loading workspace…"}</RouteMessage>;
   return <WorkspaceView workspace={workspace} onOpenSidebar={onOpenSidebar} />;
 }
 
@@ -310,7 +408,7 @@ function Board({
       <header className="flex items-center gap-2 border-b border-border bg-bg-elevated/60 px-3 py-3 sm:gap-3 sm:px-5">
         <button
           onClick={onOpenSidebar}
-          title="Pokaż panel"
+          title="Show panel"
           className="-ml-1 rounded-md p-1.5 text-text-muted transition-colors hover:bg-bg-hover hover:text-text md:hidden"
         >
           <MenuIcon />
@@ -318,7 +416,7 @@ function Board({
         <h1 className="truncate text-base font-semibold tracking-tight">{project.name}</h1>
         <button
           onClick={() => setShowSettings(true)}
-          title="Ustawienia projektu"
+          title="Project settings"
           className="flex-shrink-0 rounded-md p-1.5 text-text-faint transition-colors hover:bg-bg-hover hover:text-text"
         >
           <GearIcon />
@@ -326,13 +424,13 @@ function Board({
         <span className="ml-1 hidden truncate font-mono text-xs text-text-faint lg:inline">{project.repoPath}</span>
         <span className="hidden flex-shrink-0 rounded-md bg-bg-panel px-2 py-0.5 font-mono text-xs text-text-muted sm:inline">{project.defaultBranch}</span>
         {project.available === false && (
-          <span className="flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo niedostępne</span>
+          <span className="flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo unavailable</span>
         )}
         <button
           onClick={openNewTask}
           className="ml-auto flex-shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover sm:px-3.5"
         >
-          + Nowy task
+          + New task
         </button>
       </header>
 
@@ -352,7 +450,7 @@ function Board({
                 setDragTask(null);
                 setDragOver(null);
               }}
-              className={`flex w-72 flex-shrink-0 flex-col rounded-xl border bg-bg-elevated transition-colors ${
+              className={`flex min-w-72 flex-1 flex-col rounded-xl border bg-bg-elevated transition-colors ${
                 dragOver === stage.id ? "border-accent ring-1 ring-accent/40" : "border-border"
               }`}
             >
@@ -455,22 +553,22 @@ function NewTaskModal({
   };
 
   return (
-    <Modal onClose={onClose} title="Nowy task">
+    <Modal onClose={onClose} title="New task">
       {error && <div className="mb-3 rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
-      <Field label="Tytuł">
-        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="input" placeholder="np. Dodaj logowanie OAuth" />
+      <Field label="Title">
+        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="input" placeholder="e.g. Add OAuth login" />
       </Field>
-      <Field label="Opis">
+      <Field label="Description">
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           rows={6}
           className="input resize-y font-mono"
-          placeholder="Opis staje się pierwszym promptem agenta po uruchomieniu workspace'a…"
+          placeholder="The description becomes the agent's first prompt when the workspace starts…"
         />
       </Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Status (kolumna)">
+        <Field label="Status (column)" hint="Which kanban column it starts in.">
           <select value={stageId} onChange={(e) => setStageId(e.target.value)} className="input">
             {stages.map((s) => (
               <option key={s.id} value={s.id}>
@@ -479,7 +577,7 @@ function NewTaskModal({
             ))}
           </select>
         </Field>
-        <Field label="Priorytet">
+        <Field label="Priority">
           <select value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="input">
             {PRIORITIES.map((p) => (
               <option key={p.value} value={p.value}>
@@ -490,9 +588,9 @@ function NewTaskModal({
         </Field>
       </div>
       <p className="mb-4 mt-1 text-xs text-text-faint">
-        💡 Opis zostanie wysłany jako pierwszy prompt do Claude Code przy starcie nowej sesji workspace'a.
+        💡 The description will be sent as the first prompt to Claude Code when a new workspace session starts.
       </p>
-      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !title.trim()} label={busy ? "Tworzę…" : "Utwórz task"} />
+      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !title.trim()} label={busy ? "Creating…" : "Create task"} />
     </Modal>
   );
 }
@@ -508,6 +606,8 @@ function ProjectSettingsModal({
 }) {
   const [name, setName] = useState(project.name);
   const [defaultBranch, setDefaultBranch] = useState(project.defaultBranch);
+  const [defaultAgentType, setDefaultAgentType] = useState(project.defaultAgentType);
+  const agentTypes = useAgentTypes();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -516,7 +616,7 @@ function ProjectSettingsModal({
     setBusy(true);
     setError(null);
     try {
-      await api.updateProject(project.id, { name: name.trim(), defaultBranch: defaultBranch.trim() });
+      await api.updateProject(project.id, { name: name.trim(), defaultBranch: defaultBranch.trim(), defaultAgentType });
       onChanged();
     } catch (e: any) {
       setError(e.message);
@@ -537,16 +637,25 @@ function ProjectSettingsModal({
 
   return (
     <>
-    <Modal onClose={onClose} title="Ustawienia projektu">
+    <Modal onClose={onClose} title="Project settings">
       {error && <div className="mb-3 rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
-      <Field label="Nazwa">
+      <Field label="Name" hint="Just a label — shown in the sidebar and on the board.">
         <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
       </Field>
-      <Field label="Katalog repo">
+      <Field label="Repo directory" hint="Fixed at creation time — create a new project to point at a different repo.">
         <input value={project.repoPath} disabled className="input cursor-not-allowed font-mono opacity-60" />
       </Field>
-      <Field label="Gałąź bazowa">
+      <Field label="Base branch" hint="Default branch new workspaces in this project branch off from.">
         <input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className="input font-mono" />
+      </Field>
+      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too.">
+        <select value={defaultAgentType} onChange={(e) => setDefaultAgentType(e.target.value)} className="input">
+          {(agentTypes.length ? agentTypes : [{ id: defaultAgentType, label: defaultAgentType, supportsResume: false }]).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </select>
       </Field>
       <div className="mt-2 flex items-center justify-between">
         <button
@@ -554,18 +663,18 @@ function ProjectSettingsModal({
           disabled={busy}
           className="rounded-lg border border-status-exited/40 px-3 py-2 text-sm text-status-exited transition-colors hover:bg-status-exited/10 disabled:opacity-50"
         >
-          Usuń projekt
+          Delete project
         </button>
         <div className="flex gap-2">
           <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-            Anuluj
+            Cancel
           </button>
           <button
             onClick={save}
             disabled={busy || !name.trim()}
             className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
           >
-            Zapisz
+            Save
           </button>
         </div>
       </div>
@@ -573,13 +682,13 @@ function ProjectSettingsModal({
     {confirmDelete && (
       <ConfirmDialog
         danger
-        title={`Usunąć projekt „${project.name}"?`}
+        title={`Delete project "${project.name}"?`}
         body={
           <>
-            Worktree wszystkich workspace'ów tego projektu zostaną usunięte z dysku, a taski skasowane. Tej operacji nie można cofnąć.
+            The worktrees of every workspace in this project will be removed from disk, and its tasks will be deleted. This action cannot be undone.
           </>
         }
-        confirmLabel="Usuń projekt"
+        confirmLabel="Delete project"
         onCancel={() => setConfirmDelete(false)}
         onConfirm={remove}
       />
@@ -588,18 +697,43 @@ function ProjectSettingsModal({
   );
 }
 
+function isRepoUrl(input: string): boolean {
+  const s = input.trim();
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s);
+}
+
 function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const [name, setName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [defaultBranch, setDefaultBranch] = useState("main");
+  const [defaultAgentType, setDefaultAgentType] = useState("claude");
+  const agentTypes = useAgentTypes();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState("Creating…");
+  const [showBrowser, setShowBrowser] = useState(false);
 
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      const p = await api.createProject({ name, repoPath, defaultBranch });
+      let path = repoPath.trim();
+      let branch = defaultBranch;
+      if (isRepoUrl(path)) {
+        // A git URL → clone it; the clone's actual checked-out branch wins over the "main" default.
+        setBusyLabel("Cloning…");
+        const cloned = await api.cloneRepo({ url: path, name });
+        path = cloned.repoPath;
+        branch = cloned.defaultBranch;
+      } else if (!path) {
+        // No path given → create a fresh repo for this project automatically.
+        path = (await api.initRepo({ name, defaultBranch })).repoPath;
+      } else {
+        // Local path given but not (yet) a git repo → initialize one there first.
+        const info = await api.browse(path);
+        if (!info.isGitRepo) await api.initRepo({ path, defaultBranch });
+      }
+      const p = await api.createProject({ name, repoPath: path, defaultBranch: branch, defaultAgentType });
       onCreated(p.id);
     } catch (e: any) {
       setError(e.message);
@@ -608,19 +742,65 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
   };
 
   return (
-    <Modal onClose={onClose} title="Nowy projekt">
+    <>
+    <Modal onClose={onClose} title="New project">
       {error && <div className="mb-3 rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
-      <Field label="Nazwa">
-        <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="Mój projekt" />
+      <Field label="Name" hint="Just a label — shown in the sidebar and on the board.">
+        <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="My project" />
       </Field>
-      <Field label="Ścieżka do repo na dysku">
-        <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} className="input font-mono" placeholder="/home/user/projekt" />
+      <Field
+        label="Repo path or URL"
+        hint="Local path to an existing repo, a git URL to clone (https:// or git@…), or leave empty to create a new repo automatically."
+      >
+        <div className="mt-1 flex gap-2">
+          <input
+            value={repoPath}
+            onChange={(e) => setRepoPath(e.target.value)}
+            className="input mt-0 font-mono"
+            placeholder="leave empty, or paste a path / git URL"
+          />
+          <button
+            type="button"
+            onClick={() => setShowBrowser(true)}
+            className="mt-0 flex-shrink-0 rounded-lg border border-border px-3 py-2 text-sm text-text-muted hover:bg-bg-hover hover:text-text"
+          >
+            Browse…
+          </button>
+        </div>
       </Field>
-      <Field label="Gałąź bazowa">
-        <input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className="input font-mono" />
+      <Field
+        label="Base branch"
+        hint={isRepoUrl(repoPath) ? "Ignored when cloning — the repo's own default branch is used instead." : "Branch new workspaces will branch off from by default."}
+      >
+        <input
+          value={defaultBranch}
+          onChange={(e) => setDefaultBranch(e.target.value)}
+          disabled={isRepoUrl(repoPath)}
+          className="input font-mono disabled:cursor-not-allowed disabled:opacity-50"
+        />
       </Field>
-      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !name || !repoPath} label={busy ? "Tworzę…" : "Utwórz"} />
+      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too.">
+        <select value={defaultAgentType} onChange={(e) => setDefaultAgentType(e.target.value)} className="input">
+          {(agentTypes.length ? agentTypes : [{ id: "claude", label: "Claude Code", supportsResume: true }]).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !name} label={busy ? busyLabel : "Create"} />
     </Modal>
+    {showBrowser && (
+      <DirectoryBrowser
+        initialPath={repoPath || undefined}
+        onClose={() => setShowBrowser(false)}
+        onSelect={(p) => {
+          setRepoPath(p);
+          setShowBrowser(false);
+        }}
+      />
+    )}
+    </>
   );
 }
 
@@ -637,11 +817,12 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="mb-3 block">
       <span className="text-xs font-medium text-text-muted">{label}</span>
       {children}
+      {hint && <span className="mt-1 block text-xs text-text-faint">{hint}</span>}
     </label>
   );
 }
@@ -650,7 +831,7 @@ function ModalActions({ onClose, onSubmit, disabled, label }: { onClose: () => v
   return (
     <div className="mt-1 flex justify-end gap-2">
       <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-        Anuluj
+        Cancel
       </button>
       <button onClick={onSubmit} disabled={disabled} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50">
         {label}

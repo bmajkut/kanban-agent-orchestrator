@@ -3,6 +3,7 @@ export interface Project {
   name: string;
   repoPath: string;
   defaultBranch: string;
+  defaultAgentType: string;
   createdAt: number;
   available?: boolean;
 }
@@ -43,8 +44,28 @@ export interface Workspace {
   isPrimary: boolean;
   createdAt: number;
   live?: boolean;
-  taskTitle?: string; // dołączany przez globalne API listy workspace'ów
-  projectName?: string; // dołączany przez globalne API listy workspace'ów
+  taskTitle?: string; // attached by the global workspace list API
+  projectName?: string; // attached by the global workspace list API
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+}
+
+export interface BrowseResult {
+  path: string;
+  parent: string | null;
+  exists: boolean;
+  isGitRepo: boolean;
+  entries: FsEntry[];
+  error: string | null;
+}
+
+export interface AgentTypeInfo {
+  id: string;
+  label: string;
+  supportsResume: boolean;
 }
 
 export interface DiffFile {

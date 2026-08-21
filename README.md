@@ -1,58 +1,81 @@
 # agent-board
 
-Lokalny orchestrator sesji agentów AI (Claude Code) nad gitem — alternatywa dla [vibe-kanban](https://github.com/BloopAI/vibe-kanban).
+A local orchestrator for AI coding agent (Claude Code) sessions on top of git — an alternative to [vibe-kanban](https://github.com/BloopAI/vibe-kanban).
 
-Kanban tasków → każdy task ma wiele **workspace’ów**, każdy workspace to **git worktree** z **żywą, interaktywną sesją Claude Code** w terminalu. Podgląd diffa, powrót do sesji po ID, maksymalna automatyzacja (utworzenie workspace’a od razu tworzy worktree i odpala agenta z opisem taska jako pierwszym promptem).
+Task kanban → every task has multiple **workspaces**, each workspace is a **git worktree** with a **live, interactive Claude Code session** in a terminal. Diff preview, resume a session by ID, maximum automation (creating a workspace immediately creates the worktree and starts the agent with the task description as its first prompt).
 
 ```
-PROJECT (repo na dysku) ─┬─ TASK ─┬─ WORKSPACE = worktree + sesja Claude (PTY)
-                         │        ├─ WORKSPACE = worktree + sesja Claude
-   kanban, etapy         │        └─ ...
-   definiowalne          └─ TASK ─ ...
+PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + Claude session (PTY)
+                         │        ├─ WORKSPACE = worktree + Claude session
+   kanban, stages        │        └─ ...
+   configurable          └─ TASK ─ ...
 ```
 
-## ⚠️ Bezpieczeństwo — przeczytaj przed wystawieniem
+## ⚠️ Security — read before exposing this anywhere
 
-Aplikacja **nie ma żadnej autoryzacji** i uruchamia agenta w trybie **YOLO**
-(`--dangerously-skip-permissions` — Claude wykonuje polecenia bez pytania o zgodę).
+The application has **no authorization** and runs the agent in **YOLO mode**
+(`--dangerously-skip-permissions` — Claude executes commands without asking for approval).
 
-> **Kto dosięgnie portu, ma na Twoim serwerze interaktywny terminal z auto-akceptacją.**
-> Uruchamiaj wyłącznie za VPN (Tailscale). Nigdy nie wystawiaj publicznie ani na `0.0.0.0` w produkcji.
+> **Whoever can reach the port has an interactive, auto-accepting terminal on your server.**
+> Run it only behind a VPN (Tailscale). Never expose it publicly or bind to `0.0.0.0` in production.
 
-Pełna procedura bezpiecznego uruchomienia: **[DEPLOY.md](./DEPLOY.md)**. Skrót dla Claude Code: skill **`deploy`** (`.claude/skills/deploy/SKILL.md`) + barierki w **[CLAUDE.md](./CLAUDE.md)**.
+Full safe-deployment procedure: **[DEPLOY.md](./DEPLOY.md)**. Shortcut for Claude Code: the **`deploy`** skill (`.claude/skills/deploy/SKILL.md`) + the guardrails in **[CLAUDE.md](./CLAUDE.md)**.
 
-## Funkcje
+## Features
 
-- Projekty z przypisanym katalogiem repo git i gałęzią bazową
-- Kanban z definiowalnymi etapami; taski z opisem i priorytetem (opis = pierwszy prompt agenta)
-- Wiele workspace’ów per task; workspace = git worktree (nowa lub istniejąca gałąź)
-- Żywy terminal Claude Code (xterm + WebSocket + PTY) z bufrem/replay
-- Podgląd diffa worktree (`base...HEAD` + niezacommitowane)
-- Cykl życia workspace: archiwizuj (zwolnij dysk, zachowaj historię) / wznów / usuń
-- Kaskadowe usuwanie taska (worktree + historia, opcjonalnie gałęzie)
-- Powrót do sesji agenta po `session_id` (`--resume`)
+- Projects backed by a git repo directory and a base branch
+- Kanban with configurable stages; tasks with a description and priority (description = agent's first prompt)
+- Multiple workspaces per task; workspace = git worktree (new or existing branch)
+- Live agent terminal (xterm + WebSocket + PTY) with buffer/replay — pick the CLI per workspace: **Claude Code**, **Cursor** (`cursor-agent`), or **Codex**
+- Worktree diff preview (`base...HEAD` + uncommitted changes)
+- Workspace lifecycle: archive (free disk space, keep history) / resume / delete
+- Cascading task deletion (worktree + history, optionally branches)
+- Resume a Claude Code session by `session_id` (`--resume`) — Cursor/Codex workspaces currently start a fresh session after a server restart instead
 
 ## Stack
 
-TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle)**, **React + Vite + @xterm/xterm + Tailwind**. W produkcji backend serwuje zbudowany frontend (jeden origin).
+TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle)**, **React + Vite + @xterm/xterm + Tailwind**. In production the backend serves the built frontend (single origin).
 
-## Wymagania
+## Requirements
 
-- Node ≥ 22, `git` (z obsługą worktree)
-- **Claude Code CLI** (`claude`) zalogowany na hoście
-- Do kompilacji modułów natywnych (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
+- Node ≥ 22, `git` (with worktree support)
+- **Claude Code CLI** (`claude`) logged in on the host — the default agent, and the only one with full session resume
+- Optional, only if you use them for a workspace: **Cursor CLI** (`cursor-agent`) and/or **Codex CLI** (`codex`), each logged in on the host
+- To compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
 
-## Szybki start (dev)
+## Quick start
+
+The launcher script checks requirements (Node, git, native module toolchain, `claude`
+CLI), installs dependencies, and lets you pick how to run the app:
+
+```bash
+./run.sh      # Linux / macOS / WSL
+```
+```powershell
+.\run.ps1     # Windows (PowerShell)
+```
+
+It offers two modes:
+- **Production (default)** — builds the app and starts it under **pm2** (reusing `ecosystem.config.cjs`, bound to `127.0.0.1`), so it keeps running after you close the terminal until you stop it (`pm2 stop agent-board`). Running the script again shows its status and lets you restart/stop/uninstall it.
+- **Dev mode** — `npm run dev`, hot reload, for working on the app itself (backend :3001 + Vite :5174, proxying `/api`, `/ws`).
+
+Or run everything manually:
 
 ```bash
 npm install
-npm run dev        # backend :3001 + Vite :5174 (proxy /api, /ws)
+npm run dev        # backend :3001 + Vite :5174 (proxies /api, /ws)
 ```
-Otwórz http://localhost:5174 → utwórz projekt (wskaż katalog swojego repo) → task → workspace.
+Open http://localhost:5174 (dev) → create a project (point it at your repo directory) → task → workspace.
 
-## Produkcja (serwer, za Tailscale, port 80)
+The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOARD_DATA_DIR`)
+is created and migrated automatically on server startup — one app instance holds one
+database, there's no separate "create/select database" step.
 
-Skrót — szczegóły i weryfikacja w **[DEPLOY.md](./DEPLOY.md)**:
+## Making it reachable from other devices (Tailscale, port 80)
+
+`./run.sh`'s service mode only binds to `127.0.0.1` — safe by default, reachable only on
+this machine. Exposing it to other devices on your tailnet is a separate, deliberate step;
+full details and verification in **[DEPLOY.md](./DEPLOY.md)**:
 
 ```bash
 npm ci && npm run build
@@ -60,17 +83,18 @@ pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
 tailscale serve --bg --http=80 http://127.0.0.1:3001
 ```
 
-## Konfiguracja (env)
+## Configuration (env)
 
-| Zmienna | Domyślnie | Opis |
+| Variable | Default | Description |
 |---|---|---|
-| `PORT` | `3001` | port nasłuchu |
-| `HOST` | `0.0.0.0` (dev) | **w produkcji ustaw `127.0.0.1`** (loopback za Tailscale) |
-| `AGENT_BOARD_DATA_DIR` | `~/.agent-board` | katalog bazy SQLite |
-| `AGENT_BOARD_YOLO` | `true` | tryb bez potwierdzeń agenta; `false` przywraca bramki |
+| `PORT` | `3001` | listen port |
+| `HOST` | `0.0.0.0` (dev) | **set to `127.0.0.1` in production** (loopback behind Tailscale) |
+| `AGENT_BOARD_DATA_DIR` | `~/.agent-board` | SQLite database directory |
+| `AGENT_BOARD_PROJECTS_DIR` | `~/agent-board-projects` | Where new repos are created when a project is added without pointing at an existing one |
+| `AGENT_BOARD_YOLO` | `true` | skips agent confirmation prompts; `false` restores the normal gates |
 
 ## Status
 
-Zbudowane i przetestowane (kanban, workspace/worktree, terminal, diff, lifecycle). Deployment pm2+Tailscale: konfiguracja i runbook gotowe; spike WebSocket przez Tailscale Serve do potwierdzenia przy pierwszym uruchomieniu na serwerze (patrz DEPLOY.md).
+Built and tested (kanban, workspace/worktree, terminal, diff, lifecycle). pm2+Tailscale deployment: configuration and runbook ready; the WebSocket-over-Tailscale-Serve path should be verified on first server run (see DEPLOY.md).
 
-Projekt prowadzony w workflow [OpenSpec](https://github.com/Fission-AI/OpenSpec) — specyfikacje w `openspec/specs/`, historia zmian w `openspec/changes/archive/`.
+The project follows the [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow — specs live in `openspec/specs/`, change history in `openspec/changes/archive/`.

@@ -8,6 +8,7 @@ export const projects = sqliteTable("projects", {
   name: text("name").notNull(),
   repoPath: text("repo_path").notNull(),
   defaultBranch: text("default_branch").notNull(),
+  defaultAgentType: text("default_agent_type").notNull().default("claude"),
   createdAt: integer("created_at").notNull().default(now),
 });
 

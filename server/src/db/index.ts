@@ -7,13 +7,14 @@ const sqlite = new Database(DB_PATH);
 sqlite.pragma("journal_mode = WAL");
 sqlite.pragma("foreign_keys = ON");
 
-// Idempotentne DDL — tworzymy schemat przy starcie (v1, bez osobnych migracji).
+// Idempotent DDL — the schema is created on startup (v1, no separate migrations).
 sqlite.exec(`
   CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     repo_path TEXT NOT NULL,
     default_branch TEXT NOT NULL,
+    default_agent_type TEXT NOT NULL DEFAULT 'claude',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
@@ -62,10 +63,16 @@ sqlite.exec(`
   CREATE INDEX IF NOT EXISTS idx_logs_workspace ON terminal_logs(workspace_id);
 `);
 
-// Lekka migracja: dołóż kolumnę priority, jeśli baza powstała przed jej wprowadzeniem.
+// Light migration: add the priority column if the database predates it.
 const taskCols = sqlite.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
 if (!taskCols.some((c) => c.name === "priority")) {
   sqlite.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'");
+}
+
+// Light migration: add the default_agent_type column if the database predates it.
+const projectCols = sqlite.prepare("PRAGMA table_info(projects)").all() as { name: string }[];
+if (!projectCols.some((c) => c.name === "default_agent_type")) {
+  sqlite.exec("ALTER TABLE projects ADD COLUMN default_agent_type TEXT NOT NULL DEFAULT 'claude'");
 }
 
 export const db = drizzle(sqlite, { schema });
