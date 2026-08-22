@@ -11,18 +11,13 @@ param(
 # stderr, and PowerShell wraps those as error records too — with ErrorActionPreference=Stop
 # that would abort the script on e.g. a harmless node DeprecationWarning. Real failures are
 # instead caught explicitly via $LASTEXITCODE after each command that matters (see
-# Invoke-Checked below).
+# Invoke-Quiet below).
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
 $ServiceName = "agent-board"
-
-function Invoke-Checked([string]$FailMessage) {
-  if ($LASTEXITCODE -ne 0) {
-    Write-Err $FailMessage
-    exit 1
-  }
-}
+$RunLog = Join-Path $env:TEMP "agent-board-run.log"
+Remove-Item $RunLog -ErrorAction SilentlyContinue
 
 function Write-Ok($msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
@@ -55,6 +50,34 @@ function Show-WhatIsOnPort([int]$port) {
     $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
     Write-Warn "  PID $($c.OwningProcess) ($($proc.ProcessName)) listening on port $port"
   }
+}
+
+# Runs a native/npm/pm2 step with its (often noisy) output redirected to $RunLog instead of
+# the console — prints one line, OK or FAILED. On failure, dumps the log tail so the user can
+# actually diagnose it, then aborts (only failures the exit code agrees are real failures).
+function Invoke-Quiet([string]$Label, [scriptblock]$Action) {
+  Write-Host -NoNewline "  $Label... "
+  & $Action *>> $RunLog
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "FAILED" -ForegroundColor Red
+    Write-Err "$Label failed (exit code $LASTEXITCODE). Last lines of $RunLog :"
+    Get-Content $RunLog -Tail 25 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+    exit 1
+  }
+  Write-Host "OK" -ForegroundColor Green
+}
+
+# Polls until $AppPort accepts a connection or the timeout elapses — the only trustworthy
+# way to confirm the server actually came up, since `pm2 start`/`pm2 save` succeeding just
+# means pm2 accepted the request, not that the process didn't immediately crash-loop.
+function Wait-ForPort([int]$port, [int]$timeoutMs = 8000) {
+  $elapsed = 0
+  while ($elapsed -lt $timeoutMs) {
+    if (Test-PortInUse $port) { return $true }
+    Start-Sleep -Milliseconds 400
+    $elapsed += 400
+  }
+  return $false
 }
 
 if (Test-Path "node_modules") { Write-Bold "agent-board" } else { Write-Bold "agent-board - first-run setup" }
@@ -131,8 +154,7 @@ if (Test-Path "node_modules") {
   Write-Ok "node_modules already present."
 } else {
   if (Confirm-YesNo "Install dependencies now (npm install)?" $true) {
-    npm install
-    Invoke-Checked "npm install failed."
+    Invoke-Quiet "Installing dependencies" { npm install }
   } else {
     Write-Err "The app won't run without dependencies. Run 'npm install' manually later."
     exit 1
@@ -181,36 +203,31 @@ function Install-AsService {
   if (-not $pm2) {
     Write-Warn "pm2 is not installed globally."
     if (Confirm-YesNo "Install it now (npm install -g pm2)?" $true) {
-      npm install -g pm2
-      Invoke-Checked "npm install -g pm2 failed."
+      Invoke-Quiet "Installing pm2" { npm install -g pm2 }
     } else {
       Write-Err "pm2 is required for this mode."
       return
     }
   }
-  Write-Bold "Building for production..."
-  npm run build
-  Invoke-Checked "npm run build failed."
-  pm2 start ecosystem.config.cjs
-  Invoke-Checked "pm2 start failed."
-  pm2 save
+  Invoke-Quiet "Building for production" { npm run build }
+  Invoke-Quiet "Starting agent-board under pm2" { pm2 start ecosystem.config.cjs }
+  Invoke-Quiet "Saving pm2 process list" { pm2 save }
+
   Write-Host ""
-  Write-Ok "agent-board is now running as a background service (pm2), on http://localhost:$AppPort"
-  Write-Host "  It keeps running after you close this terminal, until you stop it."
+  if (Wait-ForPort $AppPort) {
+    Write-Ok "agent-board is running in the background (pm2) → http://localhost:$AppPort"
+    Write-Host "  It keeps running after you close this terminal, until you stop it."
+    Write-Host "  Manage it: pm2 status/logs/stop/delete $ServiceName, or re-run .\run.ps1"
+  } else {
+    Write-Err "pm2 says it started agent-board, but nothing answers on port $AppPort yet."
+    Write-Warn "It may still be crash-looping. Check: pm2 logs $ServiceName"
+  }
   Write-Host ""
-  Write-Host "  To manage it later:"
-  Write-Host "  .\run.ps1                      - re-run this script; it detects the service and offers restart/stop/uninstall"
-  Write-Host "  pm2 status $ServiceName     - check status"
-  Write-Host "  pm2 logs $ServiceName       - view logs"
-  Write-Host "  pm2 stop $ServiceName       - stop it (keeps it installed, restart later with: pm2 start $ServiceName)"
-  Write-Host "  pm2 delete $ServiceName     - uninstall it completely"
-  Write-Host ""
+
   if (Confirm-YesNo "Also start it automatically on system boot (pm2 startup)?" $false) {
     pm2 startup
     Write-Warn "If a command was printed above, run it manually (as Administrator) to finish enabling autostart."
   }
-  Write-Host ""
-  Write-Warn "This only binds to localhost (127.0.0.1) - safe by default. Making it reachable from other devices (e.g. over Tailscale) is a separate, deliberate step: see DEPLOY.md."
 }
 
 function Start-Dev {
@@ -245,7 +262,16 @@ if (Test-InstalledAsService) {
   Write-Host "  6) Nothing, exit"
   $choice = Read-Host "> "
   switch ($choice) {
-    "1" { npm run build; Invoke-Checked "npm run build failed."; pm2 startOrReload ecosystem.config.cjs; Invoke-Checked "pm2 startOrReload failed." }
+    "1" {
+      Invoke-Quiet "Rebuilding" { npm run build }
+      Invoke-Quiet "Reloading (pm2)" { pm2 startOrReload ecosystem.config.cjs }
+      Write-Host ""
+      if (Wait-ForPort $AppPort) {
+        Write-Ok "agent-board is running → http://localhost:$AppPort"
+      } else {
+        Write-Err "Nothing answers on port $AppPort yet. Check: pm2 logs $ServiceName"
+      }
+    }
     "2" { pm2 stop $ServiceName }
     "3" { pm2 logs $ServiceName }
     "4" { pm2 delete $ServiceName }

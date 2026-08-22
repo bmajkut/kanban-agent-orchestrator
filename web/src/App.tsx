@@ -745,7 +745,7 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
     <>
     <Modal onClose={onClose} title="New project">
       {error && <div className="mb-3 rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
-      <Field label="Name" hint="Just a label — shown in the sidebar and on the board.">
+      <Field label="Name" hint="Just a label — shown in the sidebar and on the board." required>
         <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="My project" />
       </Field>
       <Field
@@ -771,6 +771,7 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
       <Field
         label="Base branch"
         hint={isRepoUrl(repoPath) ? "Ignored when cloning — the repo's own default branch is used instead." : "Branch new workspaces will branch off from by default."}
+        required={!isRepoUrl(repoPath)}
       >
         <input
           value={defaultBranch}
@@ -779,7 +780,7 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
           className="input font-mono disabled:cursor-not-allowed disabled:opacity-50"
         />
       </Field>
-      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too.">
+      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too." required>
         <select value={defaultAgentType} onChange={(e) => setDefaultAgentType(e.target.value)} className="input">
           {(agentTypes.length ? agentTypes : [{ id: "claude", label: "Claude Code", supportsResume: true }]).map((a) => (
             <option key={a.id} value={a.id}>
@@ -788,7 +789,12 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
           ))}
         </select>
       </Field>
-      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !name} label={busy ? busyLabel : "Create"} />
+      <ModalActions
+        onClose={onClose}
+        onSubmit={submit}
+        disabled={busy || !name.trim() || (!isRepoUrl(repoPath) && !defaultBranch.trim())}
+        label={busy ? busyLabel : "Create"}
+      />
     </Modal>
     {showBrowser && (
       <DirectoryBrowser
@@ -817,10 +823,13 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, required, children }: { label: string; hint?: string; required?: boolean; children: React.ReactNode }) {
   return (
     <label className="mb-3 block">
-      <span className="text-xs font-medium text-text-muted">{label}</span>
+      <span className="text-xs font-medium text-text-muted">
+        {label}
+        {required && <span className="ml-0.5 text-status-exited">*</span>}
+      </span>
       {children}
       {hint && <span className="mt-1 block text-xs text-text-faint">{hint}</span>}
     </label>

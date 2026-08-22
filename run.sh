@@ -16,6 +16,38 @@ ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
 err()  { printf '  \033[31m✗\033[0m %s\n' "$1"; }
 
+RUN_LOG="${TMPDIR:-/tmp}/agent-board-run.log"
+rm -f "$RUN_LOG"
+
+# Runs a step with its (often noisy) output redirected to $RUN_LOG instead of the console —
+# prints one line, OK or FAILED. On failure, dumps the log tail so the user can actually
+# diagnose it, then aborts.
+invoke_quiet() {
+  local label="$1"; shift
+  printf '  %s... ' "$label"
+  if "$@" >>"$RUN_LOG" 2>&1; then
+    printf '\033[32mOK\033[0m\n'
+  else
+    printf '\033[31mFAILED\033[0m\n'
+    err "$label failed. Last lines of $RUN_LOG:"
+    tail -n 25 "$RUN_LOG" | while IFS= read -r line; do echo "    $line"; done
+    exit 1
+  fi
+}
+
+# Polls until $1 accepts a connection or the timeout (ms, default 8000) elapses — the only
+# trustworthy way to confirm the server actually came up, since `pm2 start`/`pm2 save`
+# succeeding just means pm2 accepted the request, not that the process didn't crash-loop.
+wait_for_port() {
+  local port="$1" timeout_ms="${2:-8000}" elapsed=0
+  while [ "$elapsed" -lt "$timeout_ms" ]; do
+    port_in_use "$port" && return 0
+    sleep 0.4
+    elapsed=$((elapsed + 400))
+  done
+  return 1
+}
+
 ask_yes_no() {
   local prompt="$1" default="${2:-y}" reply
   if $AUTO_YES; then return 0; fi
@@ -138,7 +170,7 @@ if [ -d node_modules ]; then
   ok "node_modules already present."
 else
   if ask_yes_no "Install dependencies now (npm install)?" y; then
-    npm install
+    invoke_quiet "Installing dependencies" npm install
   else
     err "The app won't run without dependencies. Run 'npm install' manually later."
     exit 1
@@ -181,34 +213,31 @@ install_as_service() {
   if ! command -v pm2 >/dev/null 2>&1; then
     warn "pm2 is not installed globally."
     if ask_yes_no "Install it now (npm install -g pm2)?" y; then
-      npm install -g pm2
+      invoke_quiet "Installing pm2" npm install -g pm2
     else
       err "pm2 is required for this mode."
       return 1
     fi
   fi
-  bold "Building for production…"
-  npm run build
-  pm2 start ecosystem.config.cjs
-  pm2 save
+  invoke_quiet "Building for production" npm run build
+  invoke_quiet "Starting agent-board under pm2" pm2 start ecosystem.config.cjs
+  invoke_quiet "Saving pm2 process list" pm2 save
+
   echo
-  ok "agent-board is now running as a background service (pm2), on http://localhost:$APP_PORT"
-  echo "  It keeps running after you close this terminal, until you stop it."
+  if wait_for_port "$APP_PORT"; then
+    ok "agent-board is running in the background (pm2) → http://localhost:$APP_PORT"
+    echo "  It keeps running after you close this terminal, until you stop it."
+    echo "  Manage it: pm2 status/logs/stop/delete $SERVICE_NAME, or re-run ./run.sh"
+  else
+    err "pm2 says it started agent-board, but nothing answers on port $APP_PORT yet."
+    warn "It may still be crash-looping. Check: pm2 logs $SERVICE_NAME"
+  fi
   echo
-  echo "  To manage it later:"
-  echo "  ./run.sh                      — re-run this script; it detects the service and offers restart/stop/uninstall"
-  echo "  pm2 status $SERVICE_NAME     — check status"
-  echo "  pm2 logs $SERVICE_NAME       — view logs"
-  echo "  pm2 stop $SERVICE_NAME       — stop it (keeps it installed, restart later with: pm2 start $SERVICE_NAME)"
-  echo "  pm2 delete $SERVICE_NAME     — uninstall it completely"
-  echo
+
   if ask_yes_no "Also start it automatically on system boot (pm2 startup)?" n; then
     pm2 startup || true
     warn "If a command was printed above, run it manually (it usually needs sudo) to finish enabling autostart."
   fi
-  echo
-  warn "This only binds to localhost (127.0.0.1) — safe by default. Making it reachable from" \
-       "other devices (e.g. over Tailscale) is a separate, deliberate step: see DEPLOY.md."
 }
 
 run_dev() {
@@ -243,7 +272,16 @@ if is_installed_as_service; then
   echo "  6) Nothing, exit"
   choice=$(ask "> ")
   case "$choice" in
-    1) npm run build && pm2 startOrReload ecosystem.config.cjs ;;
+    1)
+      invoke_quiet "Rebuilding" npm run build
+      invoke_quiet "Reloading (pm2)" pm2 startOrReload ecosystem.config.cjs
+      echo
+      if wait_for_port "$APP_PORT"; then
+        ok "agent-board is running → http://localhost:$APP_PORT"
+      else
+        err "Nothing answers on port $APP_PORT yet. Check: pm2 logs $SERVICE_NAME"
+      fi
+      ;;
     2) pm2 stop "$SERVICE_NAME" ;;
     3) pm2 logs "$SERVICE_NAME" ;;
     4) pm2 delete "$SERVICE_NAME" ;;

@@ -4,40 +4,14 @@ A local orchestrator for AI coding agent sessions on top of git — an alternati
 
 Task kanban → every task has multiple **workspaces**, each workspace is a **git worktree** with a **live, interactive agent session** in a terminal — pick **Claude Code, Cursor, Codex, Gemini CLI, Aider, OpenCode, or GitHub Copilot CLI** per workspace. Diff preview, session resume, maximum automation (creating a workspace immediately creates the worktree and starts the agent with the task description as its first prompt).
 
+> ⚠️ **No authorization, YOLO mode.** Each agent runs with its own "skip all approval prompts" flag where one exists (e.g. Claude's `--dangerously-skip-permissions`), so whoever reaches the port has an interactive, auto-accepting terminal on your server. Run it only behind a VPN (Tailscale) — never expose it publicly or bind to `0.0.0.0` in production. Details: [DEPLOY.md](./DEPLOY.md) / [CLAUDE.md](./CLAUDE.md).
+
 ```
 PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + agent session (PTY)
                          │        ├─ WORKSPACE = worktree + agent session
    kanban, stages        │        └─ ...
    configurable          └─ TASK ─ ...
 ```
-
-## ⚠️ Security — read before exposing this anywhere
-
-The application has **no authorization** and runs agents in **YOLO mode** — each CLI's
-"skip all approval prompts" flag (e.g. Claude's `--dangerously-skip-permissions`), so agents
-execute commands without asking for approval.
-
-> **Whoever can reach the port has an interactive, auto-accepting terminal on your server.**
-> Run it only behind a VPN (Tailscale). Never expose it publicly or bind to `0.0.0.0` in production.
-
-Full safe-deployment procedure: **[DEPLOY.md](./DEPLOY.md)**. Shortcut for Claude Code: the **`deploy`** skill (`.claude/skills/deploy/SKILL.md`) + the guardrails in **[CLAUDE.md](./CLAUDE.md)**.
-
-## Features
-
-- Projects backed by a git repo — point at an existing local path, clone a git URL, or leave it empty to auto-init a fresh repo; each project has a default agent new workspaces inherit
-- Kanban with configurable stages; tasks with a description and priority (description = agent's first prompt)
-- Multiple workspaces per task; workspace = git worktree (new or existing branch)
-- Live agent terminal (xterm + WebSocket + PTY) with buffer/replay — **7 agent CLIs** supported, picked per workspace: Claude Code, Cursor, Codex, Gemini CLI, Aider, OpenCode, GitHub Copilot CLI
-- Worktree diff preview (`base...HEAD` + uncommitted changes)
-- Workspace lifecycle: archive (free disk space, keep history) / resume / delete, driven from a per-workspace actions menu
-- Cascading task deletion (worktree + history, optionally branches)
-- Session resume by `session_id` — currently only Claude Code supports pre-assigning a session id, so other agents start a fresh session after a server restart instead
-- Resizable, collapsible sidebars for projects and tasks; permalinks — every project, task, and workspace has its own URL, so a refresh restores the view instead of losing it
-- Responsive layout: panels collapse and the terminal goes full-screen on narrow viewports
-
-## Stack
-
-TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle)**, **React + Vite + @xterm/xterm + Tailwind**. In production the backend serves the built frontend (single origin).
 
 ## Requirements
 
@@ -48,8 +22,7 @@ TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle
 
 ## Quick start
 
-The launcher script checks requirements (Node, git, native module toolchain, `claude`
-CLI), installs dependencies, and lets you pick how to run the app:
+The launcher script checks requirements, installs dependencies, and lets you pick how to run the app:
 
 ```bash
 ./run.sh      # Linux / macOS / WSL
@@ -58,11 +31,7 @@ CLI), installs dependencies, and lets you pick how to run the app:
 .\run.ps1     # Windows (PowerShell)
 ```
 
-It offers two modes:
-- **Production (default)** — builds the app and starts it under **pm2** (reusing `ecosystem.config.cjs`, bound to `127.0.0.1`), so it keeps running after you close the terminal until you stop it (`pm2 stop agent-board`). Running the script again shows its status and lets you restart/stop/uninstall it.
-- **Dev mode** — `npm run dev`, hot reload, for working on the app itself (backend :3001 + Vite :5174, proxying `/api`, `/ws`).
-
-Or run everything manually:
+It offers **production** (builds, runs under pm2, survives closing the terminal) or **dev mode** (`npm run dev`, hot reload). Or run everything manually:
 
 ```bash
 npm install
@@ -70,21 +39,7 @@ npm run dev        # backend :3001 + Vite :5174 (proxies /api, /ws)
 ```
 Open http://localhost:5174 (dev) → create a project (existing path, clone a URL, or init empty) → task → workspace.
 
-The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOARD_DATA_DIR`)
-is created and migrated automatically on server startup — one app instance holds one
-database, there's no separate "create/select database" step.
-
-## Making it reachable from other devices (Tailscale, port 80)
-
-`./run.sh`'s service mode only binds to `127.0.0.1` — safe by default, reachable only on
-this machine. Exposing it to other devices on your tailnet is a separate, deliberate step;
-full details and verification in **[DEPLOY.md](./DEPLOY.md)**:
-
-```bash
-npm ci && npm run build
-pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
-tailscale serve --bg --http=80 http://127.0.0.1:3001
-```
+The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOARD_DATA_DIR`) is created and migrated automatically on server startup.
 
 ## Configuration (env)
 
@@ -96,8 +51,31 @@ tailscale serve --bg --http=80 http://127.0.0.1:3001
 | `AGENT_BOARD_PROJECTS_DIR` | `~/agent-board-projects` | Where new repos are created (init) or cloned into when a project isn't pointed at an existing local path |
 | `AGENT_BOARD_YOLO` | `true` | skips agent confirmation prompts; `false` restores the normal gates |
 
+---
+
+## Features
+
+- Projects from an existing local path, a cloned git URL, or an auto-inited empty repo; each has a default agent new workspaces inherit
+- Kanban with configurable stages; task description doubles as the agent's first prompt
+- Multiple workspaces per task (git worktree, new or existing branch), each running one of **7 agent CLIs**
+- Live terminal (xterm + WebSocket + PTY) with buffer/replay, worktree diff preview, per-workspace archive/resume/delete
+- Session resume by `session_id` where the CLI supports pre-assigning one (currently Claude Code only — others start fresh after a server restart)
+- Resizable, collapsible sidebars; permalinks for every project/task/workspace; responsive layout down to a full-screen terminal on narrow viewports
+
+## Stack
+
+TypeScript full-stack: Node + Hono + WebSocket + node-pty, SQLite (Drizzle), React + Vite + @xterm/xterm + Tailwind — single origin in production.
+
+## Making it reachable from other devices (Tailscale)
+
+`./run.sh`'s service mode only binds to `127.0.0.1`. Exposing it to your tailnet is a separate, deliberate step — see [DEPLOY.md](./DEPLOY.md):
+
+```bash
+npm ci && npm run build
+pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
+tailscale serve --bg --http=80 http://127.0.0.1:3001
+```
+
 ## Status
 
-Built and tested (kanban, workspace/worktree, multi-agent terminal, diff, lifecycle). pm2+Tailscale deployment: configuration and runbook ready; the WebSocket-over-Tailscale-Serve path should be verified on first server run (see DEPLOY.md).
-
-The project follows the [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow — specs live in `openspec/specs/`, change history in `openspec/changes/archive/`.
+Built and tested (kanban, workspace/worktree, multi-agent terminal, diff, lifecycle). Follows the [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow — specs in `openspec/specs/`, history in `openspec/changes/archive/`.
