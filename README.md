@@ -22,7 +22,7 @@ PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + agent ses
 
 ## Quick start
 
-The launcher script checks requirements, installs dependencies, and lets you pick how to run the app:
+The launcher script checks requirements, installs dependencies, and lets you pick how to run the app — if the default port (3001) is taken, it asks you for a free one instead of just failing:
 
 ```bash
 ./run.sh      # Linux / macOS / WSL
@@ -53,19 +53,6 @@ The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOA
 
 ---
 
-## Features
-
-- Projects from an existing local path, a cloned git URL, or an auto-inited empty repo; each has a default agent new workspaces inherit
-- Kanban with configurable stages; task description doubles as the agent's first prompt
-- Multiple workspaces per task (git worktree, new or existing branch), each running one of **7 agent CLIs**
-- Live terminal (xterm + WebSocket + PTY) with buffer/replay, worktree diff preview, per-workspace archive/resume/delete
-- Session resume by `session_id` where the CLI supports pre-assigning one (currently Claude Code only — others start fresh after a server restart)
-- Resizable, collapsible sidebars; permalinks for every project/task/workspace; responsive layout down to a full-screen terminal on narrow viewports
-
-## Stack
-
-TypeScript full-stack: Node + Hono + WebSocket + node-pty, SQLite (Drizzle), React + Vite + @xterm/xterm + Tailwind — single origin in production.
-
 ## Making it reachable from other devices (Tailscale)
 
 `./run.sh`'s service mode only binds to `127.0.0.1`. Exposing it to your tailnet is a separate, deliberate step — see [DEPLOY.md](./DEPLOY.md):
@@ -76,6 +63,6 @@ pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
 tailscale serve --bg --http=80 http://127.0.0.1:3001
 ```
 
-## Status
+## Uninstalling
 
-Built and tested (kanban, workspace/worktree, multi-agent terminal, diff, lifecycle). Follows the [OpenSpec](https://github.com/Fission-AI/OpenSpec) workflow — specs in `openspec/specs/`, history in `openspec/changes/archive/`.
+`./uninstall.sh` / `.\uninstall.ps1` remove the pm2 service (`pm2 delete` + `pm2 save`) — they never touch the SQLite database or any project repos/worktrees on disk.

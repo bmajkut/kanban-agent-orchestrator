@@ -8,7 +8,7 @@ param(
 )
 
 # Deliberately not "Stop": native commands (node/npm/pm2/git) write benign warnings to
-# stderr, and PowerShell wraps those as error records too — with ErrorActionPreference=Stop
+# stderr, and PowerShell wraps those as error records too - with ErrorActionPreference=Stop
 # that would abort the script on e.g. a harmless node DeprecationWarning. Real failures are
 # instead caught explicitly via $LASTEXITCODE after each command that matters (see
 # Invoke-Quiet below).
@@ -52,8 +52,29 @@ function Show-WhatIsOnPort([int]$port) {
   }
 }
 
+# If $port is free, returns it as-is. Otherwise shows what's holding it and keeps asking for
+# a different port until the user gives one that's actually free.
+function Resolve-Port([int]$port) {
+  while (Test-PortInUse $port) {
+    Write-Warn "Port $port is already in use:"
+    Show-WhatIsOnPort $port
+    if ($Yes) {
+      Write-Err "Non-interactive mode (-Yes): can't prompt for a different port. Set `$env:PORT to a free one and re-run."
+      exit 1
+    }
+    $entered = Read-Host "Enter a different port to use instead"
+    $parsed = 0
+    if (-not [int]::TryParse($entered, [ref]$parsed) -or $parsed -lt 1 -or $parsed -gt 65535) {
+      Write-Err "'$entered' is not a valid port number (1-65535)."
+      continue
+    }
+    $port = $parsed
+  }
+  return $port
+}
+
 # Runs a native/npm/pm2 step with its (often noisy) output redirected to $RunLog instead of
-# the console — prints one line, OK or FAILED. On failure, dumps the log tail so the user can
+# the console - prints one line, OK or FAILED. On failure, dumps the log tail so the user can
 # actually diagnose it, then aborts (only failures the exit code agrees are real failures).
 function Invoke-Quiet([string]$Label, [scriptblock]$Action) {
   Write-Host -NoNewline "  $Label... "
@@ -67,7 +88,7 @@ function Invoke-Quiet([string]$Label, [scriptblock]$Action) {
   Write-Host "OK" -ForegroundColor Green
 }
 
-# Polls until $AppPort accepts a connection or the timeout elapses — the only trustworthy
+# Polls until $AppPort accepts a connection or the timeout elapses - the only trustworthy
 # way to confirm the server actually came up, since `pm2 start`/`pm2 save` succeeding just
 # means pm2 accepted the request, not that the process didn't immediately crash-loop.
 function Wait-ForPort([int]$port, [int]$timeoutMs = 8000) {
@@ -177,10 +198,9 @@ Write-Warn "To use a different location, set AGENT_BOARD_DATA_DIR before startin
 $AppPort = if ($env:PORT) { [int]$env:PORT } else { 3001 }
 Write-Bold "7. Port"
 if (Test-PortInUse $AppPort) {
-  Write-Warn "Port $AppPort is already in use:"
-  Show-WhatIsOnPort $AppPort
+  Write-Warn "Port $AppPort is already in use."
   Write-Warn "If that's agent-board itself (dev server or pm2 service already running), you're all set."
-  Write-Warn "Otherwise, stop whatever's on $AppPort first, or set `$env:PORT before running this script."
+  Write-Warn "Otherwise you'll be asked to pick a different port when you start it below."
 } else {
   Write-Ok "Port $AppPort is free."
 }
@@ -194,11 +214,8 @@ function Test-InstalledAsService {
 }
 
 function Install-AsService {
-  if (Test-PortInUse $AppPort) {
-    Write-Err "Port $AppPort is already in use — the service would just crash-loop trying to bind it."
-    Show-WhatIsOnPort $AppPort
-    if (-not (Confirm-YesNo "Continue anyway?" $false)) { return }
-  }
+  $AppPort = Resolve-Port $AppPort
+  $env:PORT = $AppPort
   $pm2 = Get-Command pm2 -ErrorAction SilentlyContinue
   if (-not $pm2) {
     Write-Warn "pm2 is not installed globally."
@@ -215,7 +232,7 @@ function Install-AsService {
 
   Write-Host ""
   if (Wait-ForPort $AppPort) {
-    Write-Ok "agent-board is running in the background (pm2) → http://localhost:$AppPort"
+    Write-Ok "agent-board is running in the background (pm2) -> http://localhost:$AppPort"
     Write-Host "  It keeps running after you close this terminal, until you stop it."
     Write-Host "  Manage it: pm2 status/logs/stop/delete $ServiceName, or re-run .\run.ps1"
   } else {
@@ -231,11 +248,8 @@ function Install-AsService {
 }
 
 function Start-Dev {
-  if (Test-PortInUse $AppPort) {
-    Write-Err "Port $AppPort is already in use — the dev server won't be able to bind it."
-    Show-WhatIsOnPort $AppPort
-    if (-not (Confirm-YesNo "Continue anyway?" $false)) { return }
-  }
+  $AppPort = Resolve-Port $AppPort
+  $env:PORT = $AppPort
   npm run dev
 }
 
@@ -267,7 +281,7 @@ if (Test-InstalledAsService) {
       Invoke-Quiet "Reloading (pm2)" { pm2 startOrReload ecosystem.config.cjs }
       Write-Host ""
       if (Wait-ForPort $AppPort) {
-        Write-Ok "agent-board is running → http://localhost:$AppPort"
+        Write-Ok "agent-board is running -> http://localhost:$AppPort"
       } else {
         Write-Err "Nothing answers on port $AppPort yet. Check: pm2 logs $ServiceName"
       }

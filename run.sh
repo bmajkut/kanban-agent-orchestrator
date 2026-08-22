@@ -88,6 +88,29 @@ show_what_is_on_port() {
   fi
 }
 
+# If $1 is free, sets RESOLVED_PORT to it as-is. Otherwise shows what's holding it and keeps
+# asking for a different port until the user gives one that's actually free.
+# (Sets a global instead of echoing a return value — this can `exit`, and `exit` inside a
+# $(...) command substitution would only kill the subshell, not the whole script.)
+resolve_port() {
+  local port="$1" entered
+  while port_in_use "$port"; do
+    warn "Port $port is already in use:"
+    show_what_is_on_port "$port"
+    if $AUTO_YES; then
+      err "Non-interactive mode (-y): can't prompt for a different port. Set PORT to a free one and re-run."
+      exit 1
+    fi
+    read -r -p "Enter a different port to use instead: " entered || true
+    if ! [[ "$entered" =~ ^[0-9]+$ ]] || [ "$entered" -lt 1 ] || [ "$entered" -gt 65535 ]; then
+      err "'$entered' is not a valid port number (1-65535)."
+      continue
+    fi
+    port="$entered"
+  done
+  RESOLVED_PORT="$port"
+}
+
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 SERVICE_NAME="agent-board"
@@ -191,10 +214,9 @@ warn "To use a different location, set AGENT_BOARD_DATA_DIR before starting the 
 APP_PORT="${PORT:-3001}"
 bold "7. Port"
 if port_in_use "$APP_PORT"; then
-  warn "Port $APP_PORT is already in use:"
-  show_what_is_on_port "$APP_PORT"
+  warn "Port $APP_PORT is already in use."
   warn "If that's agent-board itself (dev server or pm2 service already running), you're all set."
-  warn "Otherwise, stop whatever's on $APP_PORT first, or set PORT=<other port> before running this script."
+  warn "Otherwise you'll be asked to pick a different port when you start it below."
 else
   ok "Port $APP_PORT is free."
 fi
@@ -205,11 +227,7 @@ is_installed_as_service() {
 }
 
 install_as_service() {
-  if port_in_use "$APP_PORT"; then
-    err "Port $APP_PORT is already in use — the service would just crash-loop trying to bind it."
-    show_what_is_on_port "$APP_PORT"
-    ask_yes_no "Continue anyway?" n || return 1
-  fi
+  resolve_port "$APP_PORT"; APP_PORT="$RESOLVED_PORT"; export PORT="$APP_PORT"
   if ! command -v pm2 >/dev/null 2>&1; then
     warn "pm2 is not installed globally."
     if ask_yes_no "Install it now (npm install -g pm2)?" y; then
@@ -225,7 +243,7 @@ install_as_service() {
 
   echo
   if wait_for_port "$APP_PORT"; then
-    ok "agent-board is running in the background (pm2) → http://localhost:$APP_PORT"
+    ok "agent-board is running in the background (pm2) -> http://localhost:$APP_PORT"
     echo "  It keeps running after you close this terminal, until you stop it."
     echo "  Manage it: pm2 status/logs/stop/delete $SERVICE_NAME, or re-run ./run.sh"
   else
@@ -241,11 +259,7 @@ install_as_service() {
 }
 
 run_dev() {
-  if port_in_use "$APP_PORT"; then
-    err "Port $APP_PORT is already in use — the dev server won't be able to bind it."
-    show_what_is_on_port "$APP_PORT"
-    ask_yes_no "Continue anyway?" n || return 1
-  fi
+  resolve_port "$APP_PORT"; APP_PORT="$RESOLVED_PORT"; export PORT="$APP_PORT"
   exec npm run dev
 }
 
@@ -277,7 +291,7 @@ if is_installed_as_service; then
       invoke_quiet "Reloading (pm2)" pm2 startOrReload ecosystem.config.cjs
       echo
       if wait_for_port "$APP_PORT"; then
-        ok "agent-board is running → http://localhost:$APP_PORT"
+        ok "agent-board is running -> http://localhost:$APP_PORT"
       else
         err "Nothing answers on port $APP_PORT yet. Check: pm2 logs $SERVICE_NAME"
       fi

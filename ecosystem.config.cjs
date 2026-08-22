@@ -18,7 +18,9 @@ module.exports = {
       cwd: __dirname,
       env: {
         NODE_ENV: "production",
-        PORT: 3001,
+        // Overridable via PORT in the environment `pm2 start` runs in (e.g. the launcher
+        // scripts do this when the default 3001 is taken) — defaults to 3001 otherwise.
+        PORT: Number(process.env.PORT) || 3001,
         HOST: "127.0.0.1",
         AGENT_BOARD_DATA_DIR: join(homedir(), ".agent-board"),
         // AGENT_BOARD_YOLO: "true" (enabled by default)
