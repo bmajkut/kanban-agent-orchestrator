@@ -7,10 +7,22 @@ param(
   [switch]$Yes
 )
 
-$ErrorActionPreference = "Stop"
+# Deliberately not "Stop": native commands (node/npm/pm2/git) write benign warnings to
+# stderr, and PowerShell wraps those as error records too — with ErrorActionPreference=Stop
+# that would abort the script on e.g. a harmless node DeprecationWarning. Real failures are
+# instead caught explicitly via $LASTEXITCODE after each command that matters (see
+# Invoke-Checked below).
+$ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
 $ServiceName = "agent-board"
+
+function Invoke-Checked([string]$FailMessage) {
+  if ($LASTEXITCODE -ne 0) {
+    Write-Err $FailMessage
+    exit 1
+  }
+}
 
 function Write-Ok($msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
@@ -120,6 +132,7 @@ if (Test-Path "node_modules") {
 } else {
   if (Confirm-YesNo "Install dependencies now (npm install)?" $true) {
     npm install
+    Invoke-Checked "npm install failed."
   } else {
     Write-Err "The app won't run without dependencies. Run 'npm install' manually later."
     exit 1
@@ -169,6 +182,7 @@ function Install-AsService {
     Write-Warn "pm2 is not installed globally."
     if (Confirm-YesNo "Install it now (npm install -g pm2)?" $true) {
       npm install -g pm2
+      Invoke-Checked "npm install -g pm2 failed."
     } else {
       Write-Err "pm2 is required for this mode."
       return
@@ -176,7 +190,9 @@ function Install-AsService {
   }
   Write-Bold "Building for production..."
   npm run build
+  Invoke-Checked "npm run build failed."
   pm2 start ecosystem.config.cjs
+  Invoke-Checked "pm2 start failed."
   pm2 save
   Write-Host ""
   Write-Ok "agent-board is now running as a background service (pm2), on http://localhost:$AppPort"
@@ -229,7 +245,7 @@ if (Test-InstalledAsService) {
   Write-Host "  6) Nothing, exit"
   $choice = Read-Host "> "
   switch ($choice) {
-    "1" { npm run build; pm2 startOrReload ecosystem.config.cjs }
+    "1" { npm run build; Invoke-Checked "npm run build failed."; pm2 startOrReload ecosystem.config.cjs; Invoke-Checked "pm2 startOrReload failed." }
     "2" { pm2 stop $ServiceName }
     "3" { pm2 logs $ServiceName }
     "4" { pm2 delete $ServiceName }
