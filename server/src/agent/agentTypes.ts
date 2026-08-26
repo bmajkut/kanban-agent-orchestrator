@@ -46,9 +46,12 @@ export const AGENT_TYPES: Record<string, AgentTypeDef> = {
     id: "cursor",
     label: "Cursor",
     command: "cursor-agent",
-    yoloArgs: ["--force"],
+    // --trust: don't block on the "trust this folder?" prompt in a fresh worktree.
+    yoloArgs: ["--force", "--trust"],
     supportsResume: false,
-    seedPromptViaArg: false,
+    // cursor-agent takes the initial prompt as a positional arg ([prompt...]), which is more
+    // reliable than typing it into the PTY after a fixed delay.
+    seedPromptViaArg: true,
   },
   codex: {
     id: "codex",
