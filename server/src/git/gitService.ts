@@ -9,6 +9,9 @@ const execFileAsync = promisify(execFile);
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
     maxBuffer: 64 * 1024 * 1024,
+    // Under pm2 (fork mode, no attached console) each git.exe would otherwise pop a fresh
+    // console window on Windows — CREATE_NO_WINDOW keeps these frequent calls in the background.
+    windowsHide: true,
   });
   return stdout;
 }
@@ -55,7 +58,7 @@ export function repoNameFromUrl(url: string): string {
 
 export async function cloneRepo(url: string, destPath: string): Promise<void> {
   mkdirSync(dirname(destPath), { recursive: true });
-  await execFileAsync("git", ["clone", url, destPath], { maxBuffer: 64 * 1024 * 1024 });
+  await execFileAsync("git", ["clone", url, destPath], { maxBuffer: 64 * 1024 * 1024, windowsHide: true });
 }
 
 // The branch a freshly cloned repo actually checked out (its remote's HEAD) — may not be

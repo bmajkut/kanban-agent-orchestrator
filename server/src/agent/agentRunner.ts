@@ -5,6 +5,7 @@ import { db } from "../db/index.ts";
 import { workspaces, terminalLogs, tasks } from "../db/schema.ts";
 import { YOLO } from "../config.ts";
 import { resolveAgentType } from "./agentTypes.ts";
+import { resolveCommand } from "./resolveCommand.ts";
 
 // Delay before typing the seed prompt into agents that don't accept it as a CLI argument —
 // long enough for the CLI to finish its startup banner and be ready for input.
@@ -79,13 +80,27 @@ class AgentRunner {
       }
     }
 
-    const proc = pty.spawn(agent.command, args, {
-      name: "xterm-256color",
-      cols: 80,
-      rows: 24,
-      cwd: ws.worktreePath,
-      env: { ...process.env, TERM: "xterm-256color" } as { [k: string]: string },
-    });
+    // Resolve to a full executable path — node-pty can't launch a bare Windows shim name
+    // (`.cmd`/`.bat`), it fails with "File not found:". See resolveCommand.
+    const command = resolveCommand(agent.command);
+    if (!command) {
+      throw new Error(
+        `agent CLI '${agent.command}' was not found on PATH — install it or make sure it is on the server's PATH`,
+      );
+    }
+
+    let proc: import("node-pty").IPty;
+    try {
+      proc = pty.spawn(command, args, {
+        name: "xterm-256color",
+        cols: 80,
+        rows: 24,
+        cwd: ws.worktreePath,
+        env: { ...process.env, TERM: "xterm-256color" } as { [k: string]: string },
+      });
+    } catch (e: any) {
+      throw new Error(`failed to start '${agent.command}' (${command}): ${e?.message || e}`);
+    }
 
     const session: PtySession = {
       workspaceId,
