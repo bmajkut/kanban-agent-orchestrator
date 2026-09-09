@@ -1,6 +1,8 @@
 # Deployment — agent-board za Tailscale (pm2, port 80)
 
-agent-board uruchamiany jako usługa **pm2**, nasłuchujący wyłącznie na `127.0.0.1:3001`, a port **80 w sieci Tailscale** wystawia **Tailscale Serve**. Jeden proces serwuje frontend + `/api` + `/ws`.
+agent-board uruchamiany jako usługa **pm2**, nasłuchujący wyłącznie na `127.0.0.1:3001`, a port **80 w sieci Tailscale** wystawia **Tailscale Service** (`svc:kao`, dostępna jako `http://kao.pancake-opah.ts.net/`). Jeden proces serwuje frontend + `/api` + `/ws`.
+
+> Na tym serwerze (`vps`) ruch w tailnecie idzie przez **Tailscale Services** (VIP), tak samo jak vibe-kanban (`svc:vps-vibekanban`) — nie przez zwykły `tailscale serve` na nazwie hosta. Każdy nowy service-host wymaga **jednorazowej akceptacji w panelu admina** (Tailscale → Services → kao → zatwierdź host `vps`).
 
 > ⚠️ **Bezpieczeństwo.** Aplikacja **nie ma autoryzacji** i uruchamia agenta w trybie YOLO
 > (`--dangerously-skip-permissions`). Tailnet to **jedyna** granica bezpieczeństwa.
@@ -42,15 +44,20 @@ npm run build          # frontend → server/public
 pm2 start ecosystem.config.cjs
 pm2 save               # zapisuje listę procesów
 pm2 startup            # wypisze komendę systemd do wklejenia — wykonaj ją (autostart po reboocie)
+                       # (na tym serwerze systemd unit pm2-vibe jest już włączony — wystarczy `pm2 save`)
 
-tailscale serve --bg --http=80 http://127.0.0.1:3001
+# Wystawienie jako Tailscale Service na porcie 80:
+tailscale serve --service=svc:kao --http=80 http://127.0.0.1:3001
+# ↑ konfiguruje proxy i rozgłasza host jako proxy usługi svc:kao.
+#   Następnie ZATWIERDŹ host w panelu admina: Tailscale → Services → kao → approve host `vps`.
 ```
 
 Sprawdź:
 ```bash
-curl -s http://127.0.0.1:3001/health           # {"ok":true}
-tailscale serve status                           # mapowanie :80 → 127.0.0.1:3001
-# z innego urządzenia w tailnecie: http://<nazwa-maszyny>/  oraz otwórz terminal taska
+curl -s http://127.0.0.1:3001/health           # {"ok":true}  (lokalnie)
+tailscale serve status                           # mapowanie svc:kao :80 → 127.0.0.1:3001
+curl -s http://kao.pancake-opah.ts.net/health   # {"ok":true}  (przez tailnet, PO akceptacji hosta)
+# z innego urządzenia w tailnecie: http://kao.pancake-opah.ts.net/  oraz otwórz terminal taska
 ```
 
 ## Aktualizacja (po git pull)
@@ -85,8 +92,9 @@ przepuszcza upgrade:
 ## Rollback
 
 ```bash
-pm2 delete agent-board
-tailscale serve --http=80 off        # lub: tailscale serve reset
+pm2 delete agent-board && pm2 save
+tailscale serve --service=svc:kao --http=80 off   # wyłącz proxy usługi
+tailscale serve clear svc:kao                      # usuń całą konfigurację svc:kao
 ```
 
 ## Operowanie przez Claude

@@ -5,7 +5,9 @@ description: Operuj wdrożeniem agent-board na serwerze przez pm2 za Tailscale (
 
 # Deploy / operowanie agent-board
 
-agent-board działa jako usługa pm2 z `ecosystem.config.cjs`, nasłuchuje **tylko na `127.0.0.1:3001`**, a port 80 w sieci Tailscale wystawia **Tailscale Serve**. Jeden proces serwuje frontend (`server/public`) + `/api` + `/ws`.
+agent-board działa jako usługa pm2 z `ecosystem.config.cjs`, nasłuchuje **tylko na `127.0.0.1:3001`**, a port 80 w sieci Tailscale wystawia **Tailscale Service `svc:kao`** (`http://kao.pancake-opah.ts.net/`). Jeden proces serwuje frontend (`server/public`) + `/api` + `/ws`.
+
+> Serwer `vps` używa **Tailscale Services** (VIP), nie zwykłego `tailscale serve` na nazwie hosta — analogicznie do vibe-kanban (`svc:vps-vibekanban`). Nowy service-host wymaga jednorazowej akceptacji w panelu admina (Tailscale → Services → kao → approve host `vps`).
 
 ## ⚠️ Barierki bezpieczeństwa (NIGDY nie łam)
 
@@ -23,8 +25,9 @@ Aplikacja **nie ma autoryzacji** i uruchamia agenta w trybie **YOLO** (`--danger
 ```bash
 pm2 status agent-board
 pm2 logs agent-board --lines 50
-curl -s http://127.0.0.1:3001/health        # {"ok":true}
-tailscale serve status                        # mapowanie portu 80
+curl -s http://127.0.0.1:3001/health         # {"ok":true} lokalnie
+curl -s http://kao.pancake-opah.ts.net/health # {"ok":true} przez tailnet (po akceptacji hosta)
+tailscale serve status                        # mapowanie svc:kao :80 → 127.0.0.1:3001
 ```
 
 ### Deploy (po zmianach w kodzie / git pull)
@@ -47,23 +50,25 @@ pm2 start agent-board
 # prereki: node ≥22, pm2 -g, tailscale (zalogowany), python3/make/g++ (pod node-pty)
 npm ci && npm run build
 pm2 start ecosystem.config.cjs
-pm2 save                                       # zapis listy procesów
-pm2 startup                                    # wypisze komendę do wklejenia (systemd) — wykonaj ją
-tailscale serve --bg --http=80 http://127.0.0.1:3001
+pm2 save                                       # zapis listy procesów (autostart: systemd pm2-vibe już włączony)
+pm2 startup                                    # tylko jeśli unit systemd jeszcze nie istnieje
+tailscale serve --service=svc:kao --http=80 http://127.0.0.1:3001
+# → następnie zatwierdź host w panelu: Tailscale → Services → kao → approve host `vps`
 ```
 
 ### Health-check pełny
 ```bash
 curl -s http://127.0.0.1:3001/health           # lokalnie
-# z urządzenia w tailnecie:
-curl -s http://<nazwa-maszyny-tailnet>/health  # przez port 80 / Tailscale Serve
+# z urządzenia w tailnecie (po akceptacji hosta w panelu):
+curl -s http://kao.pancake-opah.ts.net/health  # przez Tailscale Service na :80
 # + otwórz aplikację i terminal taska, by potwierdzić WebSocket /ws przez Serve
 ```
 
 ## Rollback
 ```bash
-pm2 delete agent-board
-tailscale serve --http=80 off        # lub: tailscale serve reset
+pm2 delete agent-board && pm2 save
+tailscale serve --service=svc:kao --http=80 off   # wyłącz proxy usługi
+tailscale serve clear svc:kao                      # usuń całą konfigurację svc:kao
 ```
 
 ## Diagnostyka
