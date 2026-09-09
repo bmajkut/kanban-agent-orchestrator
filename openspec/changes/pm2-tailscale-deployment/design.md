@@ -1,66 +1,66 @@
 ## Context
 
-`agent-board` to lokalny orchestrator sesji agentów AI (zarchiwizowany change `agent-board-v1`). Działa jako jeden proces Node serwujący zbudowany frontend + `/api` + `/ws` (terminal PTY). Użytkownik chce uruchomić go na swoim serwerze jako trwałą usługę pm2, dostępną wyłącznie w sieci Tailscale na porcie 80.
+`agent-board` is a local orchestrator for AI agent sessions (archived change `agent-board-v1`). It runs as a single Node process serving the built frontend + `/api` + `/ws` (PTY terminal). The user wants to run it on their server as a persistent pm2 service, reachable only over the Tailscale network on port 80.
 
-Stan obecny: `serve({ port: PORT })` w `server/src/index.ts` bez `hostname` → bind `0.0.0.0`. `PORT` z env (domyślnie 3001). `tsx` i `vite` są w `devDependencies`. Aplikacja **nie ma autoryzacji** i uruchamia agenta z `--dangerously-skip-permissions` (YOLO). To czyni tailnet jedyną granicą bezpieczeństwa.
+Current state: `serve({ port: PORT })` in `server/src/index.ts` has no `hostname` → binds `0.0.0.0`. `PORT` comes from env (defaults to 3001). `tsx` and `vite` sit in `devDependencies`. The application **has no authorization** and runs the agent with `--dangerously-skip-permissions` (YOLO). That makes the tailnet the only security boundary.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Uruchomienie jako trwała usługa pm2 (autorestart, przeżycie reboota).
-- Port 80 w tailnecie, bez roota i bez wiązania portu uprzywilejowanego przez node.
-- Aplikacja nieosiągalna spoza tailnetu (loopback + Tailscale Serve).
-- Frontend i backend chowane razem (jeden origin).
-- Runbook operowalny przez Claude Code po starcie w repo.
+- Run as a persistent pm2 service (autorestart, survives reboots).
+- Port 80 on the tailnet, without root and without node binding a privileged port.
+- Application unreachable from outside the tailnet (loopback + Tailscale Serve).
+- Frontend and backend hidden together (single origin).
+- A runbook Claude Code can operate once started in the repo.
 
 **Non-Goals:**
-- Dodawanie autoryzacji w aplikacji (osobny, opcjonalny temat — VPN wystarcza jako warstwa).
-- HTTPS/443 (ruch w tailnecie jest już szyfrowany WireGuardem; `http:80` wystarcza).
-- Konteneryzacja (Docker), CI/CD, multi-instancja.
-- Prekompilacja serwera do JS (świadomie zostajemy przy `tsx` w runtime).
+- Adding authorization to the application (a separate, optional topic — the VPN is sufficient as a layer).
+- HTTPS/443 (traffic within the tailnet is already WireGuard-encrypted; `http:80` is sufficient).
+- Containerization (Docker), CI/CD, multi-instance.
+- Precompiling the server to JS (deliberately staying with `tsx` at runtime).
 
 ## Decisions
 
-### D1: Ekspozycja portu 80 przez Tailscale Serve (nie bezpośredni bind)
-`tailscale serve --bg --http=80 http://127.0.0.1:3001` mapuje port 80 w tailnecie na lokalny proces. **Dlaczego:** brak roota/`setcap` dla node, brak zmiany kodu pod port 80, a bind na loopback z natury izoluje do tailnetu. **Alternatywy (odrzucone):** bezpośredni bind `100.x:80` (wymaga `setcap`/roota + zmiany kodu, kruche przy aktualizacjach node); bind `0.0.0.0:80` (wystawia poza tailnet — niedopuszczalne przy braku auth + YOLO).
+### D1: Expose port 80 via Tailscale Serve (not a direct bind)
+`tailscale serve --bg --http=80 http://127.0.0.1:3001` maps port 80 on the tailnet to the local process. **Why:** no root/`setcap` needed for node, no code change for port 80, and a loopback bind inherently isolates to the tailnet. **Alternatives (rejected):** direct bind to `100.x:80` (requires `setcap`/root + code changes, fragile across node updates); bind to `0.0.0.0:80` (exposes outside the tailnet — unacceptable with no auth + YOLO).
 
-### D2: Bind do `127.0.0.1` przez zmienną `HOST`
-`serve({ fetch, port: PORT, hostname: HOST })`, gdzie `HOST = process.env.HOST || "0.0.0.0"`. W produkcji pm2 ustawia `HOST=127.0.0.1`. **Dlaczego:** gdyby aplikacja słuchała na `0.0.0.0:3001`, ktoś z LAN-u uderzyłby w `:3001` z pominięciem Tailscale → YOLO-terminal bez auth. Loopback to domyka. Dev zostaje `0.0.0.0` dla wygody (proxy Vite, dostęp z innego urządzenia w sieci lokalnej deva).
+### D2: Bind to `127.0.0.1` via the `HOST` variable
+`serve({ fetch, port: PORT, hostname: HOST })`, where `HOST = process.env.HOST || "0.0.0.0"`. In production pm2 sets `HOST=127.0.0.1`. **Why:** if the application listened on `0.0.0.0:3001`, anyone on the LAN could hit `:3001` directly, bypassing Tailscale → a YOLO terminal with no auth. Loopback closes that off. Dev stays `0.0.0.0` for convenience (Vite proxy, access from another device on the dev's local network).
 
-### D3: pm2 uruchamia `node --import tsx` (bez prekompilacji)
-`ecosystem.config.cjs`: `script: "server/src/index.ts"`, `interpreter: "node"`, `node_args: "--import tsx"`. **Dlaczego:** jeden nadzorowany proces (pm2 widzi prawdziwy proces, nie wrapper), spójne z dev, minimalna konfiguracja. **Konsekwencja:** `tsx` musi być w `dependencies` (D4). **Alternatywa (odrzucona):** esbuild → `dist/index.js`; czystsze, ale dokłada krok buildu serwera — nie teraz.
+### D3: pm2 runs `node --import tsx` (no precompilation)
+`ecosystem.config.cjs`: `script: "server/src/index.ts"`, `interpreter: "node"`, `node_args: "--import tsx"`. **Why:** a single supervised process (pm2 sees the real process, not a wrapper), consistent with dev, minimal configuration. **Consequence:** `tsx` must be in `dependencies` (D4). **Alternative (rejected):** esbuild → `dist/index.js`; cleaner, but adds a server build step — not now.
 
-### D4: `tsx` przeniesiony do `dependencies`
-Runtime uruchamia TypeScript, więc `tsx` jest zależnością produkcyjną. **Dlaczego:** `npm ci --omit=dev` nie może wywalić runtime. `vite` zostaje w `devDependencies` (potrzebny tylko do `npm run build`, który robimy mając devDeps obecne w kroku deploy).
+### D4: `tsx` moved to `dependencies`
+The runtime executes TypeScript, so `tsx` is a production dependency. **Why:** `npm ci --omit=dev` must not break the runtime. `vite` stays in `devDependencies` (only needed for `npm run build`, which we run with devDeps present at deploy time).
 
-### D5: Zunifikowany origin — frontend i backend razem
-W produkcji `node` serwuje `server/public` (frontend) oraz `/api` i `/ws` z jednego procesu/portu. **Dlaczego:** chowając jeden proces za VPN, chowamy oba. **Zasada operacyjna:** w produkcji nie uruchamiać `npm run dev` (Vite na 5174 byłby drugą, osobno wystawioną powierzchnią). Egzekwowane przez runbook i `CLAUDE.md`.
+### D5: Unified origin — frontend and backend together
+In production, `node` serves `server/public` (frontend) as well as `/api` and `/ws` from a single process/port. **Why:** hiding one process behind the VPN hides both. **Operating rule:** never run `npm run dev` in production (Vite on 5174 would be a second, separately exposed surface). Enforced by the runbook and `CLAUDE.md`.
 
-### D6: Runbook jako skill projektowy + barierki w CLAUDE.md
-`.claude/skills/deploy/SKILL.md` (name: `deploy`) — widoczny na liście skili po starcie Claude w repo; zawiera operacje status/deploy/restart/stop/bootstrap/health. `CLAUDE.md` — sekcja operacyjna z barierkami bezpieczeństwa (zawsze obecna w kontekście). **Dlaczego skill:** „po odpaleniu Claude w repo" skille same się pojawiają, więc Claude od razu wie, że może go użyć. **Dlaczego też CLAUDE.md:** auto-ładowane barierki, by Claude nigdy przypadkiem nie wystawił usługi.
+### D6: Runbook as a project skill + guardrails in CLAUDE.md
+`.claude/skills/deploy/SKILL.md` (name: `deploy`) — appears in the skill list once Claude starts in the repo; covers status/deploy/restart/stop/bootstrap/health operations. `CLAUDE.md` — an operational section with security guardrails (always present in context). **Why a skill:** skills surface automatically "once Claude starts in the repo," so Claude immediately knows it can use it. **Why also CLAUDE.md:** auto-loaded guardrails so Claude never accidentally exposes the service.
 
-### D7: Persystencja po reboocie
-`pm2 save` (zapis listy procesów) + `pm2 startup` (jednostka systemd wskrzeszająca pm2). Konfiguracja Tailscale Serve jest trwała w `tailscaled` (flaga `--bg`). **Dlaczego:** usługa ma wstawać sama; obie warstwy (pm2 i Serve) przeżywają reboot niezależnie.
+### D7: Persistence across reboots
+`pm2 save` (persists the process list) + `pm2 startup` (a systemd unit that resurrects pm2). The Tailscale Serve configuration persists in `tailscaled` (the `--bg` flag). **Why:** the service should come back up on its own; both layers (pm2 and Serve) survive a reboot independently.
 
 ## Risks / Trade-offs
 
-- **WebSocket przez Tailscale Serve** → terminal to serce produktu. Serve jest transparentnym reverse-proxy i powinien przepuszczać upgrade `/ws`, ale to **spike do potwierdzenia** zaraz po pierwszym uruchomieniu (otworzyć terminal przez `tailnet:80`). Mitygacja gdyby nie działało: fallback na bezpośredni bind (D1 alt) lub `tailscale serve` z jawnym trybem proxy.
-- **`tsx` w runtime** (narzut startu, zależność dev-tool w prod) → akceptowalne dla single-user/single-instance; jeśli zacznie przeszkadzać, droga ucieczki to D3-alt (prekompilacja).
-- **Brak auth + YOLO za jedyną warstwą VPN** → jeśli ktoś dostanie się do tailnetu (skradziony klucz, węzeł), ma pełny terminal na serwerze. Mitygacja poza zakresem: Tailscale ACL ograniczające dostęp do tej maszyny/portu; opcjonalny auth aplikacyjny jako druga warstwa (odłożone).
-- **Bind loopback a Tailscale Serve** → Serve musi działać na tej samej maszynie co aplikacja (proxy do `127.0.0.1`). To założenie deploymentu (jedna maszyna), nie ograniczenie.
-- **Toolchain natywny** → `node-pty`/`better-sqlite3` kompilują się przy `npm ci`; serwer potrzebuje `python3`, `make`, `g++`. Udokumentowane w `DEPLOY.md`.
+- **WebSocket over Tailscale Serve** → the terminal is the heart of the product. Serve is a transparent reverse proxy and should pass through the `/ws` upgrade, but this is a **spike to confirm** right after the first deployment (open a terminal via `tailnet:80`). Mitigation if it doesn't work: fall back to a direct bind (D1 alt) or `tailscale serve` with explicit proxy mode.
+- **`tsx` at runtime** (startup overhead, a dev-tool dependency in prod) → acceptable for single-user/single-instance; if it becomes a problem, the escape hatch is D3-alt (precompilation).
+- **No auth + YOLO behind the sole VPN layer** → if someone gets into the tailnet (a stolen key, a compromised node), they get a full terminal on the server. Mitigation out of scope here: Tailscale ACLs restricting access to this machine/port; an optional application-level auth layer (deferred).
+- **Loopback bind vs. Tailscale Serve** → Serve must run on the same machine as the application (it proxies to `127.0.0.1`). That's a deployment assumption (single machine), not a limitation.
+- **Native toolchain** → `node-pty`/`better-sqlite3` compile during `npm ci`; the server needs `python3`, `make`, `g++`. Documented in `DEPLOY.md`.
 
 ## Migration Plan
 
-1. `npm ci` (kompiluje moduły natywne; obecność devDeps pozwala na krok 2).
+1. `npm ci` (compiles native modules; devDeps being present enables step 2).
 2. `npm run build` (frontend → `server/public`).
 3. `pm2 start ecosystem.config.cjs` → `pm2 save` → `pm2 startup`.
 4. `tailscale serve --bg --http=80 http://127.0.0.1:3001`.
-5. Weryfikacja: `curl 127.0.0.1:3001/health`; otwarcie `http://<maszyna>:80` w tailnecie; **test terminala `/ws`** (spike).
+5. Verification: `curl 127.0.0.1:3001/health`; open `http://<machine>:80` on the tailnet; **test the `/ws` terminal** (spike).
 
-Rollback: `pm2 delete agent-board`; `tailscale serve --http=80 off` (lub reset konfiguracji Serve).
+Rollback: `pm2 delete agent-board`; `tailscale serve --http=80 off` (or reset the Serve configuration).
 
 ## Open Questions
 
-- Czy `tailscale serve` w tej wersji wymaga włączonego HTTPS/MagicDNS, by serwować również na `--http=80`, czy `http:80` działa samodzielnie? (rozstrzyga spike przy pierwszym uruchomieniu).
-- Czy użytkownik chce dodatkowo wariant 443/HTTPS przez Serve (darmowe certy) — poza zakresem v1, łatwo dodać.
+- Does this version of `tailscale serve` require HTTPS/MagicDNS enabled to also serve on `--http=80`, or does `http:80` work standalone? (resolved by the spike on first deployment).
+- Does the user also want a 443/HTTPS variant via Serve (free certs) — out of scope for v1, easy to add later.

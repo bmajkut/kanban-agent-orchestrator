@@ -17,7 +17,7 @@ const app = new Hono();
 app.route("/api", api);
 app.get("/health", (c) => c.json({ ok: true }));
 
-// Serwowanie zbudowanego frontendu (produkcja). Ścieżki absolutne — odporne na cwd (npx).
+// Serve the built frontend (production). Absolute paths — resilient to cwd (npx).
 const MIME: Record<string, string> = {
   ".js": "text/javascript",
   ".css": "text/css",
@@ -35,11 +35,11 @@ if (hasBuild) {
     c.header("content-type", MIME[extname(file)] || "application/octet-stream");
     return c.body(readFileSync(file));
   });
-  // SPA fallback — każda inna ścieżka zwraca index.html.
+  // SPA fallback — every other path returns index.html.
   app.get("*", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 } else {
   app.get("/", (c) =>
-    c.text("agent-board: brak buildu frontendu. Uruchom `npm run dev` (Vite na :5173) albo `npm run build`."),
+    c.text("agent-board: no frontend build found. Run `npm run dev` (Vite on :5173) or `npm run build`."),
   );
 }
 
@@ -48,7 +48,7 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) =>
   console.log(`\n  agent-board → http://${where}:${info.port} (bind ${HOST})${hasBuild ? "" : "  (API; frontend dev: http://localhost:5173)"}\n`);
 });
 
-/* ---------------- WebSocket: terminal na żywo ---------------- */
+/* ---------------- WebSocket: live terminal ---------------- */
 
 const wss = new WebSocketServer({ noServer: true });
 
@@ -75,10 +75,10 @@ wss.on("connection", async (ws, req: any) => {
     try {
       await agentRunner.startOrResume(workspaceId);
     } catch (e: any) {
-      // Sesja niedostępna (np. zarchiwizowany workspace) — pokaż historię z DB do odczytu.
+      // Session unavailable (e.g. archived workspace) — show read-only history from the DB.
       const replay = agentRunner.replayFromDb(workspaceId);
       if (replay) client.send(replay);
-      client.send(`\r\n\x1b[33m[sesja nieaktywna: ${e.message}]\x1b[0m\r\n`);
+      client.send(`\r\n\x1b[33m[session inactive: ${e.message}]\x1b[0m\r\n`);
       ws.close();
       return;
     }

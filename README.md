@@ -1,58 +1,61 @@
 # agent-board
 
-Lokalny orchestrator sesji agentów AI (Claude Code) nad gitem — alternatywa dla [vibe-kanban](https://github.com/BloopAI/vibe-kanban).
+A local orchestrator for AI coding agent sessions on top of git — an alternative to [vibe-kanban](https://github.com/BloopAI/vibe-kanban).
 
-Kanban tasków → każdy task ma wiele **workspace’ów**, każdy workspace to **git worktree** z **żywą, interaktywną sesją Claude Code** w terminalu. Podgląd diffa, powrót do sesji po ID, maksymalna automatyzacja (utworzenie workspace’a od razu tworzy worktree i odpala agenta z opisem taska jako pierwszym promptem).
+Task kanban → every task has multiple **workspaces**, each workspace is a **git worktree** with a **live, interactive agent session** in a terminal — pick **Claude Code, Cursor, Codex, Gemini CLI, Aider, OpenCode, or GitHub Copilot CLI** per workspace. Diff preview, session resume, maximum automation (creating a workspace immediately creates the worktree and starts the agent with the task description as its first prompt).
+
+> ⚠️ **No authorization, YOLO mode.** Each agent runs with its own "skip all approval prompts" flag where one exists (e.g. Claude's `--dangerously-skip-permissions`), so whoever reaches the port has an interactive, auto-accepting terminal on your server. Run it only behind a VPN (Tailscale) — never expose it publicly or bind to `0.0.0.0` in production. Details: [DEPLOY.md](./DEPLOY.md) / [CLAUDE.md](./CLAUDE.md).
 
 ```
-PROJECT (repo na dysku) ─┬─ TASK ─┬─ WORKSPACE = worktree + sesja Claude (PTY)
-                         │        ├─ WORKSPACE = worktree + sesja Claude
-   kanban, etapy         │        └─ ...
-   definiowalne          └─ TASK ─ ...
+PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + agent session (PTY)
+                         │        ├─ WORKSPACE = worktree + agent session
+   kanban, stages        │        └─ ...
+   configurable          └─ TASK ─ ...
 ```
 
-## ⚠️ Bezpieczeństwo — przeczytaj przed wystawieniem
+## Requirements
 
-Aplikacja **nie ma żadnej autoryzacji** i uruchamia agenta w trybie **YOLO**
-(`--dangerously-skip-permissions` — Claude wykonuje polecenia bez pytania o zgodę).
+- Node ≥ 22, `git` (with worktree support)
+- **Claude Code CLI** (`claude`) logged in on the host — the default agent, and the only one with full session resume
+- Optional, only for the CLIs you actually pick per workspace, each logged in on the host: **Cursor** (`cursor-agent`), **Codex** (`codex`), **Gemini CLI** (`gemini`), **Aider** (`aider`), **OpenCode** (`opencode`), **GitHub Copilot CLI** (`copilot`)
+- To compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
 
-> **Kto dosięgnie portu, ma na Twoim serwerze interaktywny terminal z auto-akceptacją.**
-> Uruchamiaj wyłącznie za VPN (Tailscale). Nigdy nie wystawiaj publicznie ani na `0.0.0.0` w produkcji.
+## Quick start
 
-Pełna procedura bezpiecznego uruchomienia: **[DEPLOY.md](./DEPLOY.md)**. Skrót dla Claude Code: skill **`deploy`** (`.claude/skills/deploy/SKILL.md`) + barierki w **[CLAUDE.md](./CLAUDE.md)**.
+The launcher script checks requirements, installs dependencies, and lets you pick how to run the app — if the default port (3001) is taken, it asks you for a free one instead of just failing:
 
-## Funkcje
+```bash
+./run.sh      # Linux / macOS / WSL
+```
+```powershell
+.\run.ps1     # Windows (PowerShell)
+```
 
-- Projekty z przypisanym katalogiem repo git i gałęzią bazową
-- Kanban z definiowalnymi etapami; taski z opisem i priorytetem (opis = pierwszy prompt agenta)
-- Wiele workspace’ów per task; workspace = git worktree (nowa lub istniejąca gałąź)
-- Żywy terminal Claude Code (xterm + WebSocket + PTY) z bufrem/replay
-- Podgląd diffa worktree (`base...HEAD` + niezacommitowane)
-- Cykl życia workspace: archiwizuj (zwolnij dysk, zachowaj historię) / wznów / usuń
-- Kaskadowe usuwanie taska (worktree + historia, opcjonalnie gałęzie)
-- Powrót do sesji agenta po `session_id` (`--resume`)
-
-## Stack
-
-TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle)**, **React + Vite + @xterm/xterm + Tailwind**. W produkcji backend serwuje zbudowany frontend (jeden origin).
-
-## Wymagania
-
-- Node ≥ 22, `git` (z obsługą worktree)
-- **Claude Code CLI** (`claude`) zalogowany na hoście
-- Do kompilacji modułów natywnych (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
-
-## Szybki start (dev)
+It offers **production** (builds, runs under pm2, survives closing the terminal) or **dev mode** (`npm run dev`, hot reload). Or run everything manually:
 
 ```bash
 npm install
-npm run dev        # backend :3001 + Vite :5174 (proxy /api, /ws)
+npm run dev        # backend :3001 + Vite :5174 (proxies /api, /ws)
 ```
-Otwórz http://localhost:5174 → utwórz projekt (wskaż katalog swojego repo) → task → workspace.
+Open http://localhost:5174 (dev) → create a project (existing path, clone a URL, or init empty) → task → workspace.
 
-## Produkcja (serwer, za Tailscale, port 80)
+The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOARD_DATA_DIR`) is created and migrated automatically on server startup.
 
-Skrót — szczegóły i weryfikacja w **[DEPLOY.md](./DEPLOY.md)**:
+## Configuration (env)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `3001` | listen port |
+| `HOST` | `0.0.0.0` (dev) | **set to `127.0.0.1` in production** (loopback behind Tailscale) |
+| `AGENT_BOARD_DATA_DIR` | `~/.agent-board` | SQLite database directory |
+| `AGENT_BOARD_PROJECTS_DIR` | `~/agent-board-projects` | Where new repos are created (init) or cloned into when a project isn't pointed at an existing local path |
+| `AGENT_BOARD_YOLO` | `true` | skips agent confirmation prompts; `false` restores the normal gates |
+
+---
+
+## Making it reachable from other devices (Tailscale)
+
+`./run.sh`'s service mode only binds to `127.0.0.1`. Exposing it to your tailnet is a separate, deliberate step — see [DEPLOY.md](./DEPLOY.md):
 
 ```bash
 npm ci && npm run build
@@ -60,17 +63,6 @@ pm2 start ecosystem.config.cjs && pm2 save && pm2 startup
 tailscale serve --bg --http=80 http://127.0.0.1:3001
 ```
 
-## Konfiguracja (env)
+## Uninstalling
 
-| Zmienna | Domyślnie | Opis |
-|---|---|---|
-| `PORT` | `3001` | port nasłuchu |
-| `HOST` | `0.0.0.0` (dev) | **w produkcji ustaw `127.0.0.1`** (loopback za Tailscale) |
-| `AGENT_BOARD_DATA_DIR` | `~/.agent-board` | katalog bazy SQLite |
-| `AGENT_BOARD_YOLO` | `true` | tryb bez potwierdzeń agenta; `false` przywraca bramki |
-
-## Status
-
-Zbudowane i przetestowane (kanban, workspace/worktree, terminal, diff, lifecycle). Deployment pm2+Tailscale: konfiguracja i runbook gotowe; spike WebSocket przez Tailscale Serve do potwierdzenia przy pierwszym uruchomieniu na serwerze (patrz DEPLOY.md).
-
-Projekt prowadzony w workflow [OpenSpec](https://github.com/Fission-AI/OpenSpec) — specyfikacje w `openspec/specs/`, historia zmian w `openspec/changes/archive/`.
+`./uninstall.sh` / `.\uninstall.ps1` remove the pm2 service (`pm2 delete` + `pm2 save`) — they never touch the SQLite database or any project repos/worktrees on disk.
