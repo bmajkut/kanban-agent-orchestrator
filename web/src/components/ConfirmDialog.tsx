@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { useModalKeys } from "./ui.tsx";
 
-// Dedicated confirmation modal — replaces window.confirm/prompt.
+// Dedicated confirmation modal — replaces window.confirm/prompt. Esc cancels, Ctrl/Cmd+Enter confirms.
 export function ConfirmDialog({
   title,
   body,
@@ -10,6 +11,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   children,
+  extraActions,
 }: {
   title: string;
   body?: React.ReactNode;
@@ -19,10 +21,12 @@ export function ConfirmDialog({
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
   children?: React.ReactNode;
+  extraActions?: React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
 
   const confirm = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -30,9 +34,10 @@ export function ConfirmDialog({
       setBusy(false);
     }
   };
+  useModalKeys(onCancel, confirm);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onCancel}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onCancel}>
       <div className="w-full max-w-md rounded-2xl border border-border bg-bg-elevated p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start gap-3">
           {danger && (
@@ -48,11 +53,13 @@ export function ConfirmDialog({
 
         {children && <div className="mt-4">{children}</div>}
 
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button onClick={onCancel} disabled={busy} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover disabled:opacity-50">
             {cancelLabel}
           </button>
+          {extraActions}
           <button
+            autoFocus
             onClick={confirm}
             disabled={busy}
             className={`rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${

@@ -15,6 +15,8 @@ sqlite.exec(`
     repo_path TEXT NOT NULL,
     default_branch TEXT NOT NULL,
     default_agent_type TEXT NOT NULL DEFAULT 'claude',
+    base_from_remote INTEGER NOT NULL DEFAULT 1,
+    branch_prefix TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
@@ -40,12 +42,14 @@ sqlite.exec(`
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'worktree',
     branch TEXT NOT NULL,
     worktree_path TEXT,
     base_branch TEXT NOT NULL,
     agent_type TEXT NOT NULL DEFAULT 'claude',
     agent_session_id TEXT,
     runtime_status TEXT NOT NULL DEFAULT 'idle',
+    runtime_status_at INTEGER,
     status TEXT NOT NULL DEFAULT 'active',
     is_primary INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -58,22 +62,30 @@ sqlite.exec(`
     ts INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
   CREATE INDEX IF NOT EXISTS idx_workspaces_task ON workspaces(task_id);
   CREATE INDEX IF NOT EXISTS idx_logs_workspace ON terminal_logs(workspace_id);
+  -- "last activity" per workspace (sidebar ordering) and newest-first replay/pruning.
+  CREATE INDEX IF NOT EXISTS idx_logs_ws_ts ON terminal_logs(workspace_id, ts);
+  CREATE INDEX IF NOT EXISTS idx_logs_ws_id ON terminal_logs(workspace_id, id);
 `);
 
-// Light migration: add the priority column if the database predates it.
-const taskCols = sqlite.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
-if (!taskCols.some((c) => c.name === "priority")) {
-  sqlite.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'");
+// Light migrations: add columns missing from databases created by older versions.
+function addColumn(table: string, column: string, ddl: string) {
+  const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
-
-// Light migration: add the default_agent_type column if the database predates it.
-const projectCols = sqlite.prepare("PRAGMA table_info(projects)").all() as { name: string }[];
-if (!projectCols.some((c) => c.name === "default_agent_type")) {
-  sqlite.exec("ALTER TABLE projects ADD COLUMN default_agent_type TEXT NOT NULL DEFAULT 'claude'");
-}
+addColumn("tasks", "priority", "TEXT NOT NULL DEFAULT 'medium'");
+addColumn("projects", "default_agent_type", "TEXT NOT NULL DEFAULT 'claude'");
+addColumn("projects", "base_from_remote", "INTEGER NOT NULL DEFAULT 1");
+addColumn("projects", "branch_prefix", "TEXT NOT NULL DEFAULT ''");
+addColumn("workspaces", "kind", "TEXT NOT NULL DEFAULT 'worktree'");
+addColumn("workspaces", "runtime_status_at", "INTEGER");
 
 export const db = drizzle(sqlite, { schema });
-export { schema };
+export { sqlite, schema };

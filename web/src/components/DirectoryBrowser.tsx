@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import type { BrowseResult } from "../types.ts";
+import { useModalKeys } from "./ui.tsx";
 
 // Folder-tree picker for the "repo path" field. Browses real directories on the host
 // (this app already runs local git commands against whatever path you point it at — this
@@ -19,6 +20,7 @@ export function DirectoryBrowser({
   const [pathInput, setPathInput] = useState(initialPath || "");
   const [newFolder, setNewFolder] = useState("");
   const [loading, setLoading] = useState(false);
+  useModalKeys(onClose);
 
   const load = async (path?: string) => {
     setLoading(true);

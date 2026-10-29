@@ -12,10 +12,12 @@
 //   - GitHub Copilot CLI: --allow-all-tools --allow-all-paths (its own --allow-all flag is
 //     reported buggy as of this writing — see github/copilot-cli#1586 — so avoided here)
 //
-// Session resume: only Claude Code supports assigning our own session id up front
-// (--session-id <uuid>, then --resume <uuid> later) — the mechanism the rest of this app's
-// resume/replay design depends on. The others do have their own resume features, but not a
-// documented way to pre-assign the id, so a stale/exited session for them just starts fresh
+// Session resume needs a conversation id known before (or at) the first start, so a stopped
+// session can be reopened deterministically:
+//   - Claude Code: we pre-assign it (--session-id <uuid>, later --resume <uuid>)
+//   - Cursor: `cursor-agent create-chat` prints a new chat id, then --resume <id> every time
+// The others do have their own resume features, but no documented way to pin the id, so a
+// stopped session for them starts a new conversation (without re-sending the task prompt)
 // instead of guessing at an integration that could silently resume the wrong conversation.
 export interface AgentTypeDef {
   id: string;
@@ -23,8 +25,13 @@ export interface AgentTypeDef {
   command: string;
   yoloArgs: string[];
   supportsResume: boolean;
+  // Exactly one of these provides the id of a new conversation (see above).
   sessionIdArgs?: (sessionId: string) => string[];
+  createSessionArgs?: string[];
   resumeArgs?: (sessionId: string) => string[];
+  // Continues the most recent conversation in the working directory — for workspaces that
+  // ran before their conversation id was recorded.
+  continueArgs?: string[];
   // true: the first-prompt text is passed as a positional CLI argument (Claude Code's convention).
   // false: nothing on the command line supports this reliably, so agentRunner types the prompt
   // into the PTY shortly after the CLI starts, like a user would.
@@ -47,8 +54,12 @@ export const AGENT_TYPES: Record<string, AgentTypeDef> = {
     label: "Cursor",
     command: "cursor-agent",
     // --trust: don't block on the "trust this folder?" prompt in a fresh worktree.
-    yoloArgs: ["--force", "--trust"],
-    supportsResume: false,
+    // --approve-mcps: don't block on MCP server approval in a fresh folder.
+    yoloArgs: ["--force", "--trust", "--approve-mcps"],
+    supportsResume: true,
+    createSessionArgs: ["create-chat"],
+    resumeArgs: (chatId) => ["--resume", chatId],
+    continueArgs: ["--continue"],
     // cursor-agent takes the initial prompt as a positional arg ([prompt...]), which is more
     // reliable than typing it into the PTY after a fixed delay.
     seedPromptViaArg: true,

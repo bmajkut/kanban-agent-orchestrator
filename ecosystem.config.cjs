@@ -27,7 +27,11 @@ module.exports = {
       },
       autorestart: true,
       max_restarts: 10,
-      kill_timeout: 5000,
+      // Stop via a 'shutdown' IPC message rather than a signal: on Windows a signal can't be
+      // handled, and the server needs to stop every agent's process tree before it exits
+      // (otherwise orphaned agents keep running and lock their session files).
+      shutdown_with_message: true,
+      kill_timeout: 8000,
       // The frontend must be built (npm run build → server/public) before starting.
     },
   ],

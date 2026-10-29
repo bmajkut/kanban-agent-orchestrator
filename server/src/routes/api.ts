@@ -1,20 +1,30 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { eq, asc, desc, sql, getTableColumns } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
-import { projects, stages, tasks, workspaces, terminalLogs } from "../db/schema.ts";
+import { projects, stages, tasks, workspaces, type Workspace } from "../db/schema.ts";
 import * as gitSvc from "../git/gitService.ts";
+import { explainGitError } from "../git/gitService.ts";
 import * as wsSvc from "../services/workspaceService.ts";
 import * as fsSvc from "../services/fsService.ts";
+import * as cleanupSvc from "../services/cleanupService.ts";
+import { insertProject, serializeProject } from "../services/projectService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
-
-const DEFAULT_STAGES = ["Todo", "In Progress", "In Review", "Done"];
 
 export const api = new Hono();
 
 const ok = <T>(data: T) => ({ ok: true as const, data });
-const err = (message: string) => ({ ok: false as const, error: message });
+const err = (message: string, extra: { code?: string; hint?: string; details?: string } = {}) => ({
+  ok: false as const,
+  error: message,
+  ...extra,
+});
+// Error response that keeps a GitError's code/hint/details for the UI.
+const fail = (c: Context, e: any, fallback: string, status: 400 | 404 | 500 = 400) =>
+  c.json(err(e?.message || fallback, { code: e?.code, hint: e?.hint, details: e?.details }), status);
+
+const validAgent = (id: string | undefined, fallback: string) => (id && AGENT_TYPES[id] ? id : fallback);
 
 /* ---------------- Agent types ---------------- */
 
@@ -26,50 +36,86 @@ api.get("/agent-types", (c) => {
 
 api.get("/projects", async (c) => {
   const rows = db.select().from(projects).orderBy(asc(projects.createdAt)).all();
-  const withAvail = await Promise.all(
-    rows.map(async (p) => ({ ...p, available: await gitSvc.isGitRepo(p.repoPath) })),
-  );
-  return c.json(ok(withAvail));
+  return c.json(ok(await Promise.all(rows.map(serializeProject))));
 });
 
-api.get("/projects/:id", (c) => {
+api.get("/projects/:id", async (c) => {
   const proj = db.select().from(projects).where(eq(projects.id, c.req.param("id"))).get();
   if (!proj) return c.json(err("project does not exist"), 404);
-  return c.json(ok(proj));
+  return c.json(ok(await serializeProject(proj)));
 });
 
+async function validateRepo(repoPath: string, defaultBranch: string | undefined): Promise<string | null> {
+  if (!defaultBranch) return "defaultBranch is required for a project with a repository";
+  if (!(await gitSvc.isGitRepo(repoPath))) return "Directory is not a git repository";
+  if (!(await gitSvc.branchExists(repoPath, defaultBranch))) return `Branch '${defaultBranch}' does not exist`;
+  return null;
+}
+
+// repoPath is optional — a project without a repository runs its agents in plain folders.
 api.post("/projects", async (c) => {
-  const body = await c.req.json<{ name?: string; repoPath?: string; defaultBranch?: string; defaultAgentType?: string }>();
+  const body = await c.req.json<{
+    name?: string;
+    repoPath?: string;
+    defaultBranch?: string;
+    defaultAgentType?: string;
+    baseFromRemote?: boolean;
+    branchPrefix?: string;
+  }>();
   const name = body.name?.trim();
-  const repoPath = body.repoPath?.trim();
-  const defaultBranch = body.defaultBranch?.trim();
-  if (!name || !repoPath || !defaultBranch) return c.json(err("name, repoPath and defaultBranch are required"), 400);
-  if (!(await gitSvc.isGitRepo(repoPath))) return c.json(err("Directory is not a git repository"), 400);
-  if (!(await gitSvc.branchExists(repoPath, defaultBranch))) return c.json(err(`Branch '${defaultBranch}' does not exist`), 400);
-  const defaultAgentType = body.defaultAgentType && AGENT_TYPES[body.defaultAgentType] ? body.defaultAgentType : DEFAULT_AGENT_TYPE;
-
-  const id = nanoid();
-  db.insert(projects).values({ id, name, repoPath, defaultBranch, defaultAgentType }).run();
-  DEFAULT_STAGES.forEach((s, i) => db.insert(stages).values({ id: nanoid(), projectId: id, name: s, position: i }).run());
-  return c.json(ok(db.select().from(projects).where(eq(projects.id, id)).get()));
+  if (!name) return c.json(err("name is required"), 400);
+  const repoPath = body.repoPath?.trim() || "";
+  const defaultBranch = repoPath ? body.defaultBranch?.trim() : "";
+  if (repoPath) {
+    const problem = await validateRepo(repoPath, defaultBranch);
+    if (problem) return c.json(err(problem), 400);
+    await gitSvc.ensureWorktreesExcluded(repoPath).catch(() => {});
+  }
+  const p = insertProject({
+    name,
+    repoPath,
+    defaultBranch: defaultBranch || "",
+    defaultAgentType: validAgent(body.defaultAgentType, DEFAULT_AGENT_TYPE),
+    baseFromRemote: body.baseFromRemote ?? true,
+    branchPrefix: body.branchPrefix?.trim() ?? "",
+  });
+  return c.json(ok(await serializeProject(p)));
 });
 
+// A repository can be attached to a project that doesn't have one; an attached one can't be
+// swapped (existing worktrees live inside it).
 api.patch("/projects/:id", async (c) => {
   const id = c.req.param("id");
-  const body = await c.req.json<{ name?: string; defaultBranch?: string; defaultAgentType?: string }>();
+  const body = await c.req.json<{
+    name?: string;
+    repoPath?: string;
+    defaultBranch?: string;
+    defaultAgentType?: string;
+    baseFromRemote?: boolean;
+    branchPrefix?: string;
+  }>();
   const proj = db.select().from(projects).where(eq(projects.id, id)).get();
   if (!proj) return c.json(err("project does not exist"), 404);
-  if (body.defaultBranch && !(await gitSvc.branchExists(proj.repoPath, body.defaultBranch)))
-    return c.json(err(`Branch '${body.defaultBranch}' does not exist`), 400);
-  db.update(projects)
-    .set({
-      name: body.name?.trim() || proj.name,
-      defaultBranch: body.defaultBranch?.trim() || proj.defaultBranch,
-      defaultAgentType: body.defaultAgentType && AGENT_TYPES[body.defaultAgentType] ? body.defaultAgentType : proj.defaultAgentType,
-    })
-    .where(eq(projects.id, id))
-    .run();
-  return c.json(ok(db.select().from(projects).where(eq(projects.id, id)).get()));
+  const set: Partial<typeof projects.$inferInsert> = {};
+  if (body.name?.trim()) set.name = body.name.trim();
+  if (body.defaultAgentType) set.defaultAgentType = validAgent(body.defaultAgentType, proj.defaultAgentType);
+  if (typeof body.baseFromRemote === "boolean") set.baseFromRemote = body.baseFromRemote;
+  if (typeof body.branchPrefix === "string") set.branchPrefix = body.branchPrefix.trim();
+  const newRepo = body.repoPath?.trim();
+  if (!proj.repoPath && newRepo) {
+    const branch = body.defaultBranch?.trim();
+    const problem = await validateRepo(newRepo, branch);
+    if (problem) return c.json(err(problem), 400);
+    await gitSvc.ensureWorktreesExcluded(newRepo).catch(() => {});
+    set.repoPath = newRepo;
+    set.defaultBranch = branch;
+  } else if (proj.repoPath && body.defaultBranch?.trim() && body.defaultBranch.trim() !== proj.defaultBranch) {
+    if (!(await gitSvc.branchExists(proj.repoPath, body.defaultBranch.trim())))
+      return c.json(err(`Branch '${body.defaultBranch}' does not exist`), 400);
+    set.defaultBranch = body.defaultBranch.trim();
+  }
+  if (Object.keys(set).length) db.update(projects).set(set).where(eq(projects.id, id)).run();
+  return c.json(ok(await serializeProject(db.select().from(projects).where(eq(projects.id, id)).get()!)));
 });
 
 api.delete("/projects/:id", async (c) => {
@@ -87,7 +133,51 @@ api.delete("/projects/:id", async (c) => {
 api.get("/projects/:id/branches", async (c) => {
   const proj = db.select().from(projects).where(eq(projects.id, c.req.param("id"))).get();
   if (!proj) return c.json(err("project does not exist"), 404);
-  return c.json(ok(await gitSvc.listBranches(proj.repoPath)));
+  if (!proj.repoPath || !(await gitSvc.isGitRepo(proj.repoPath))) return c.json(ok({ local: [], remote: [] }));
+  const [local, remote] = await Promise.all([gitSvc.listBranches(proj.repoPath), gitSvc.listRemoteBranches(proj.repoPath)]);
+  return c.json(ok({ local, remote }));
+});
+
+api.post("/projects/:id/fetch", async (c) => {
+  const proj = db.select().from(projects).where(eq(projects.id, c.req.param("id"))).get();
+  if (!proj) return c.json(err("project does not exist"), 404);
+  if (!proj.repoPath) return c.json(err("the project has no repository"), 400);
+  try {
+    await gitSvc.fetchRemote(proj.repoPath, undefined, 120_000);
+    const [local, remote] = await Promise.all([gitSvc.listBranches(proj.repoPath), gitSvc.listRemoteBranches(proj.repoPath)]);
+    return c.json(ok({ local, remote }));
+  } catch (e) {
+    return fail(c, explainGitError(e, "git fetch failed"), "git fetch failed");
+  }
+});
+
+// The fix offered for a LONG_PATHS error ("Filename too long" when checking out a worktree).
+api.post("/projects/:id/long-paths", async (c) => {
+  const proj = db.select().from(projects).where(eq(projects.id, c.req.param("id"))).get();
+  if (!proj?.repoPath) return c.json(err("project does not exist or has no repository"), 404);
+  try {
+    await gitSvc.setLocalConfig(proj.repoPath, "core.longpaths", "true");
+    return c.json(ok(true));
+  } catch (e) {
+    return fail(c, explainGitError(e, "Couldn't change the repository config"), "failed");
+  }
+});
+
+api.get("/projects/:id/cleanup", async (c) => {
+  try {
+    return c.json(ok(await cleanupSvc.scanProject(c.req.param("id"))));
+  } catch (e) {
+    return fail(c, e, "cleanup scan failed");
+  }
+});
+
+api.post("/projects/:id/cleanup", async (c) => {
+  try {
+    const body = await c.req.json<cleanupSvc.CleanupRequest>().catch(() => ({}) as cleanupSvc.CleanupRequest);
+    return c.json(ok(await cleanupSvc.applyCleanup(c.req.param("id"), body)));
+  } catch (e) {
+    return fail(c, e, "cleanup failed");
+  }
 });
 
 /* ---------------- Filesystem (repo path picker / local repo creation) ---------------- */
@@ -120,7 +210,7 @@ api.post("/fs/clone-repo", async (c) => {
     const defaultBranch = (await gitSvc.currentBranch(path)) || (await gitSvc.listBranches(path))[0] || "main";
     return c.json(ok({ repoPath: path, defaultBranch }));
   } catch (e: any) {
-    return c.json(err(e.message || "failed to clone repository"), 400);
+    return fail(c, explainGitError(e, "git clone failed"), "failed to clone repository");
   }
 });
 
@@ -162,6 +252,18 @@ api.delete("/stages/:id", (c) => {
 });
 
 /* ---------------- Tasks ---------------- */
+
+// Every task across projects (newest first) — for the quick switcher.
+api.get("/tasks", (c) => {
+  const rows = db
+    .select({ id: tasks.id, title: tasks.title, projectId: tasks.projectId, stageId: tasks.stageId, projectName: projects.name, stageName: stages.name })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id))
+    .innerJoin(stages, eq(tasks.stageId, stages.id))
+    .orderBy(desc(tasks.createdAt))
+    .all();
+  return c.json(ok(rows));
+});
 
 api.get("/projects/:id/tasks", (c) => {
   const rows = db.select().from(tasks).where(eq(tasks.projectId, c.req.param("id"))).orderBy(asc(tasks.position)).all();
@@ -222,47 +324,54 @@ api.delete("/tasks/:id", async (c) => {
 
 /* ---------------- Workspaces ---------------- */
 
-api.get("/tasks/:id/workspaces", (c) => {
-  const rows = db.select().from(workspaces).where(eq(workspaces.taskId, c.req.param("id"))).orderBy(asc(workspaces.createdAt)).all();
-  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+const withRuntime = <T extends Workspace>(w: T) => ({
+  ...wsSvc.withLiveGitState(w),
+  live: agentRunner.isAlive(w.id),
+  tokens: agentRunner.tokens(w.id),
 });
 
-// All active workspaces (joined through tasks → projects) — global list for jumping into a terminal from the sidebar.
-api.get("/workspaces", (c) => {
-  // Workspace's last activity = most recent terminal log entry (fallback: created_at).
-  const lastActivity = db
-    .select({
-      workspaceId: terminalLogs.workspaceId,
-      lastTs: sql<number>`max(${terminalLogs.ts})`.as("last_ts"),
-    })
-    .from(terminalLogs)
-    .groupBy(terminalLogs.workspaceId)
-    .as("last_activity");
+// Workspace's last activity = most recent terminal log entry (index lookup per workspace).
+const lastActivity = sql<number | null>`(SELECT max(ts) FROM terminal_logs WHERE workspace_id = ${workspaces.id})`;
 
+const workspaceColumns = {
+  ...getTableColumns(workspaces),
+  taskTitle: tasks.title,
+  projectId: projects.id,
+  projectName: projects.name,
+  lastActivity,
+};
+
+api.get("/tasks/:id/workspaces", (c) => {
+  const rows = db.select().from(workspaces).where(eq(workspaces.taskId, c.req.param("id"))).orderBy(asc(workspaces.createdAt)).all();
+  return c.json(ok(rows.map(withRuntime)));
+});
+
+// All active workspaces (joined through tasks → projects) — the global list behind the sidebar,
+// the board's status chips and attention tracking.
+api.get("/workspaces", (c) => {
   const rows = db
-    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title, projectName: projects.name })
+    .select(workspaceColumns)
     .from(workspaces)
     .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
     .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .leftJoin(lastActivity, eq(lastActivity.workspaceId, workspaces.id))
     .where(eq(workspaces.status, "active"))
     // Most recently active first.
-    .orderBy(desc(sql`coalesce(${lastActivity.lastTs}, ${workspaces.createdAt})`))
+    .orderBy(desc(sql`coalesce(${lastActivity}, ${workspaces.createdAt})`))
     .all();
-  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+  return c.json(ok(rows.map(withRuntime)));
 });
 
 // A single workspace (joined through task → project) — for deep-linking by ID (page refresh).
 api.get("/workspaces/:id", (c) => {
   const w = db
-    .select({ ...getTableColumns(workspaces), taskTitle: tasks.title, projectName: projects.name })
+    .select(workspaceColumns)
     .from(workspaces)
     .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(eq(workspaces.id, c.req.param("id")))
     .get();
   if (!w) return c.json(err("workspace does not exist"), 404);
-  return c.json(ok({ ...w, live: agentRunner.isAlive(w.id) }));
+  return c.json(ok(withRuntime(w)));
 });
 
 api.post("/tasks/:id/workspaces", async (c) => {
@@ -271,25 +380,25 @@ api.post("/tasks/:id/workspaces", async (c) => {
       .json<wsSvc.CreateWorkspaceOpts>()
       .catch(() => ({}) as wsSvc.CreateWorkspaceOpts);
     const ws = await wsSvc.createWorkspace(c.req.param("id"), body);
-    return c.json(ok(ws));
-  } catch (e: any) {
-    return c.json(err(e.message || "failed to create workspace"), 400);
+    return c.json(ok(withRuntime(ws)));
+  } catch (e) {
+    return fail(c, e, "failed to create workspace");
   }
 });
 
 api.post("/workspaces/:id/archive", async (c) => {
   try {
-    return c.json(ok(await wsSvc.archiveWorkspace(c.req.param("id"))));
-  } catch (e: any) {
-    return c.json(err(e.message), 400);
+    return c.json(ok(await wsSvc.archiveWorkspace(c.req.param("id"), { force: c.req.query("force") === "true" })));
+  } catch (e) {
+    return fail(c, e, "failed to archive workspace");
   }
 });
 
 api.post("/workspaces/:id/resume", async (c) => {
   try {
     return c.json(ok(await wsSvc.resumeWorkspace(c.req.param("id"))));
-  } catch (e: any) {
-    return c.json(err(e.message), 400);
+  } catch (e) {
+    return fail(c, e, "failed to resume workspace");
   }
 });
 
@@ -298,27 +407,52 @@ api.delete("/workspaces/:id", async (c) => {
     const deleteBranch = c.req.query("deleteBranch") === "true";
     await wsSvc.deleteWorkspace(c.req.param("id"), deleteBranch);
     return c.json(ok(true));
-  } catch (e: any) {
-    return c.json(err(e.message), 400);
+  } catch (e) {
+    return fail(c, e, "failed to delete workspace");
   }
 });
 
 api.get("/workspaces/:id/diff", async (c) => {
   try {
     return c.json(ok(await wsSvc.getWorkspaceDiff(c.req.param("id"))));
-  } catch (e: any) {
-    return c.json(err(e.message), 400);
+  } catch (e) {
+    return fail(c, e, "failed to compute diff");
   }
 });
 
-// Starts (or resumes) the agent session in a PTY. Blocks a 2nd concurrent session on this worktree.
-api.post("/workspaces/:id/session/start", async (c) => {
+api.get("/workspaces/:id/info", async (c) => {
   try {
-    const id = c.req.param("id");
-    if (agentRunner.isAlive(id)) return c.json(ok({ alreadyRunning: true }));
-    await agentRunner.startOrResume(id);
-    return c.json(ok({ started: true }));
-  } catch (e: any) {
-    return c.json(err(e.message), 400);
+    return c.json(ok(await wsSvc.getWorkspaceInfo(c.req.param("id"))));
+  } catch (e) {
+    return fail(c, e, "failed to read workspace info");
+  }
+});
+
+// Starts the agent: continues the previous conversation when possible; { fresh: true } starts
+// a new one seeded with the task description. A no-op while the agent is running.
+api.post("/workspaces/:id/session/start", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json<{ fresh?: boolean }>().catch(() => ({}) as { fresh?: boolean });
+  try {
+    await agentRunner.start(id, { fresh: !!body.fresh });
+    return c.json(ok(agentRunner.state(id)));
+  } catch (e) {
+    return fail(c, e, "failed to start the agent");
+  }
+});
+
+api.post("/workspaces/:id/session/stop", (c) => {
+  const id = c.req.param("id");
+  agentRunner.stop(id);
+  return c.json(ok(agentRunner.state(id)));
+});
+
+api.post("/workspaces/:id/session/restart", async (c) => {
+  const id = c.req.param("id");
+  try {
+    await agentRunner.restart(id);
+    return c.json(ok(agentRunner.state(id)));
+  } catch (e) {
+    return fail(c, e, "failed to restart the agent");
   }
 });

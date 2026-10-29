@@ -23,37 +23,52 @@ function DiffPatch({ patch }: { patch: string }) {
   );
 }
 
-export function DiffView({ workspaceId }: { workspaceId: string }) {
+// refreshKey: bump to reload (e.g. when the agent finished a stretch of work).
+export function DiffView({ workspaceId, baseRef, refreshKey = 0 }: { workspaceId: string; baseRef?: string | null; refreshKey?: number }) {
   const [files, setFiles] = useState<DiffFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState(false);
 
   const load = () => {
     setError(null);
+    setLoading(true);
     api
       .diff(workspaceId)
       .then((f) => {
         setFiles(f);
-        setOpen(Object.fromEntries(f.slice(0, 5).map((x) => [x.path, true])));
+        // Keep what the user expanded; open the first few on the first load.
+        setOpen((o) => (Object.keys(o).length ? o : Object.fromEntries(f.slice(0, 5).map((x) => [x.path, true]))));
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
   };
 
-  useEffect(load, [workspaceId]);
+  useEffect(load, [workspaceId, refreshKey]);
 
   if (error) return <div className="p-4 text-status-exited">{error}</div>;
   if (!files) return <div className="p-4 text-text-muted">Loading diff…</div>;
-  if (files.length === 0)
-    return <div className="p-8 text-center text-text-muted">No changes against the base branch.</div>;
 
+  const additions = files.reduce((n, f) => n + f.additions, 0);
+  const deletions = files.reduce((n, f) => n + f.deletions, 0);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-text-muted">
-        <span>{files.length} changed files</span>
-        <button onClick={load} className="rounded px-2 py-1 hover:bg-bg-hover">
-          Refresh
+      <div className="flex items-center gap-3 border-b border-border px-4 py-2 text-xs text-text-muted">
+        <span>
+          {files.length} changed file{files.length === 1 ? "" : "s"}
+          {files.length > 0 && (
+            <>
+              {" · "}
+              <span className="text-status-running">+{additions}</span> <span className="text-status-exited">−{deletions}</span>
+            </>
+          )}
+          {baseRef && <span className="text-text-faint"> · since {baseRef}</span>}
+        </span>
+        <button onClick={load} disabled={loading} className="ml-auto rounded px-2 py-1 hover:bg-bg-hover disabled:opacity-50">
+          {loading ? "Refreshing…" : "Refresh"}
         </button>
       </div>
+      {files.length === 0 && <div className="p-8 text-center text-text-muted">No changes yet.</div>}
       <div className="flex-1 overflow-y-auto">
         {files.map((f) => (
           <div key={f.path} className="border-b border-border">

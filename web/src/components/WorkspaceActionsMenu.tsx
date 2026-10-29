@@ -1,23 +1,27 @@
 import type { Workspace } from "../types.ts";
+import { MoreIcon } from "./ui.tsx";
+import { useWorkspaceActions } from "./WorkspaceActions.tsx";
 
-// "..." action menu for a workspace list item (task sidebar, global project sidebar). Shows
-// Archive/Resume depending on status, plus Delete — kept out of the row itself so the row's
-// own click can stay "select this workspace" without ambiguity.
+// "..." action menu for a workspace list item (task sidebar, global sidebar). Kept out of the
+// row itself so the row's own click can stay "open this workspace" without ambiguity.
+// Revealed on hover on desktop, always visible on touch screens.
 export function WorkspaceActionsMenu({
   workspace,
   open,
   onToggle,
-  onArchive,
-  onResume,
-  onDelete,
+  onDeleted,
 }: {
   workspace: Workspace;
   open: boolean;
   onToggle: () => void;
-  onArchive: () => void;
-  onResume: () => void;
-  onDelete: () => void;
+  onDeleted?: () => void;
 }) {
+  const actions = useWorkspaceActions();
+  const run = (fn: () => void) => () => {
+    onToggle();
+    fn();
+  };
+  const active = workspace.status === "active";
   return (
     <div className="absolute right-1 top-1.5">
       <button
@@ -26,22 +30,33 @@ export function WorkspaceActionsMenu({
           onToggle();
         }}
         title="Workspace actions"
-        className={`rounded-md p-1 text-text-faint transition-opacity hover:bg-bg-hover hover:text-text ${
-          open ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-        }`}
+        className={`rounded-md p-1 text-text-faint transition-opacity hover:bg-bg-hover hover:text-text ${open ? "opacity-100" : "hover-reveal"}`}
       >
         <MoreIcon />
       </button>
       {open && (
         <>
-          <div className="fixed inset-0 z-20" onClick={onToggle} />
-          <div className="absolute right-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-lg border border-border bg-bg-elevated py-1 shadow-xl">
-            {workspace.status === "active" ? (
-              <MenuItem onClick={onArchive}>Archive</MenuItem>
-            ) : (
-              <MenuItem onClick={onResume}>Resume</MenuItem>
+          <div
+            className="fixed inset-0 z-20"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+          />
+          <div className="absolute right-0 top-full z-30 mt-1 w-40 overflow-hidden rounded-lg border border-border bg-bg-elevated py-1 shadow-xl">
+            {active && workspace.live && (
+              <>
+                <MenuItem onClick={run(() => actions.restart(workspace))}>Restart agent</MenuItem>
+                <MenuItem onClick={run(() => actions.stop(workspace))}>Stop agent</MenuItem>
+              </>
             )}
-            <MenuItem danger onClick={onDelete}>
+            {active && !workspace.live && <MenuItem onClick={run(() => actions.start(workspace))}>Start agent</MenuItem>}
+            {active ? (
+              <MenuItem onClick={run(() => actions.archive(workspace))}>Archive</MenuItem>
+            ) : (
+              <MenuItem onClick={run(() => actions.resume(workspace))}>Resume</MenuItem>
+            )}
+            <MenuItem danger onClick={run(() => actions.remove(workspace, onDeleted))}>
               Delete
             </MenuItem>
           </div>
@@ -64,15 +79,5 @@ function MenuItem({ children, onClick, danger }: { children: React.ReactNode; on
     >
       {children}
     </button>
-  );
-}
-
-function MoreIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-      <circle cx="12" cy="5" r="1.5" />
-      <circle cx="12" cy="12" r="1.5" />
-      <circle cx="12" cy="19" r="1.5" />
-    </svg>
   );
 }
