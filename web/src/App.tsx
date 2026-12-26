@@ -4,8 +4,7 @@ import { navigate, usePath } from "./router.ts";
 import type { Project, Workspace } from "./types.ts";
 import { TopBar, type TopView } from "./components/TopBar.tsx";
 import { Board } from "./components/Board.tsx";
-import { TaskPage } from "./components/TaskPage.tsx";
-import { TaskFullView } from "./components/TaskFullView.tsx";
+import { TaskScreen } from "./components/TaskScreen.tsx";
 import { LayoutSwitch, Monitor, useMonitorLayout } from "./components/Monitor.tsx";
 import { NewProjectModal, ProjectSettingsModal } from "./components/ProjectModals.tsx";
 import { useWorkspaceActions } from "./components/WorkspaceActions.tsx";
@@ -128,13 +127,12 @@ export function App() {
     ) : !routeWs ? (
       <Message>Loading workspace…</Message>
     ) : (
-      <TaskFullView
+      <TaskScreen
         key={routeWs.taskId}
         taskId={routeWs.taskId}
         workspaceId={routeWs.id}
         tab={route.tab}
-        project={project}
-        onBack={() => navigate(`/tasks/${routeWs.taskId}`)}
+        onBoard={toBoard}
         onSelectWorkspace={(id, opts) => navigate(`/workspaces/${id}${route.tab === "diff" ? "/diff" : ""}`, opts)}
         onTab={(tab) => navigate(`/workspaces/${routeWs.id}${tab === "diff" ? "/diff" : ""}`, { replace: true })}
         onTaskChanged={refreshBoard}
@@ -142,12 +140,14 @@ export function App() {
     );
   } else if (route.name === "task") {
     body = (
-      <TaskPage
+      <TaskScreen
         key={route.taskId}
         taskId={route.taskId}
-        project={project}
-        onBack={toBoard}
-        onOpenWorkspace={(id) => navigate(`/workspaces/${id}`)}
+        workspaceId={null}
+        tab="terminal"
+        onBoard={toBoard}
+        onSelectWorkspace={(id, opts) => navigate(`/workspaces/${id}`, opts)}
+        onTab={() => {}}
         onTaskChanged={refreshBoard}
       />
     );
