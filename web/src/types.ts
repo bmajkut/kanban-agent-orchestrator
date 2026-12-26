@@ -44,6 +44,7 @@ export interface Workspace {
   isPrimary: boolean;
   createdAt: number;
   live?: boolean;
+  ptySize?: { cols: number; rows: number } | null; // current PTY geometry while the session is alive
   taskTitle?: string; // attached by the global workspace list API
   projectName?: string; // attached by the global workspace list API
 }
