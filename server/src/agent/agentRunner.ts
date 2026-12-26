@@ -42,6 +42,13 @@ class AgentRunner {
     return this.sessions.has(workspaceId);
   }
 
+  // Current PTY size — lets view-only terminals (Monitor tiles) render at the session's real
+  // geometry instead of resizing it to their own small box.
+  getSize(workspaceId: string): { cols: number; rows: number } | null {
+    const proc = this.sessions.get(workspaceId)?.proc;
+    return proc ? { cols: proc.cols, rows: proc.rows } : null;
+  }
+
   getStatus(workspaceId: string): RuntimeStatus | null {
     return this.sessions.get(workspaceId)?.status ?? null;
   }

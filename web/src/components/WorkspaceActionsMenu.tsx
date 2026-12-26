@@ -10,6 +10,8 @@ export function WorkspaceActionsMenu({
   onArchive,
   onResume,
   onDelete,
+  className = "absolute right-1 top-1.5",
+  alwaysVisible = false,
 }: {
   workspace: Workspace;
   open: boolean;
@@ -17,9 +19,11 @@ export function WorkspaceActionsMenu({
   onArchive: () => void;
   onResume: () => void;
   onDelete: () => void;
+  className?: string;
+  alwaysVisible?: boolean;
 }) {
   return (
-    <div className="absolute right-1 top-1.5">
+    <div className={className}>
       <button
         onClick={(e) => {
           e.stopPropagation();
@@ -27,7 +31,7 @@ export function WorkspaceActionsMenu({
         }}
         title="Workspace actions"
         className={`rounded-md p-1 text-text-faint transition-opacity hover:bg-bg-hover hover:text-text ${
-          open ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          open || alwaysVisible ? "opacity-100" : "opacity-0 group-hover:opacity-100"
         }`}
       >
         <MoreIcon />

@@ -224,7 +224,7 @@ api.delete("/tasks/:id", async (c) => {
 
 api.get("/tasks/:id/workspaces", (c) => {
   const rows = db.select().from(workspaces).where(eq(workspaces.taskId, c.req.param("id"))).orderBy(asc(workspaces.createdAt)).all();
-  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id), ptySize: agentRunner.getSize(w.id) }))));
 });
 
 // All active workspaces (joined through tasks → projects) — global list for jumping into a terminal from the sidebar.
@@ -249,7 +249,7 @@ api.get("/workspaces", (c) => {
     // Most recently active first.
     .orderBy(desc(sql`coalesce(${lastActivity.lastTs}, ${workspaces.createdAt})`))
     .all();
-  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id) }))));
+  return c.json(ok(rows.map((w) => ({ ...w, live: agentRunner.isAlive(w.id), ptySize: agentRunner.getSize(w.id) }))));
 });
 
 // A single workspace (joined through task → project) — for deep-linking by ID (page refresh).
@@ -262,7 +262,7 @@ api.get("/workspaces/:id", (c) => {
     .where(eq(workspaces.id, c.req.param("id")))
     .get();
   if (!w) return c.json(err("workspace does not exist"), 404);
-  return c.json(ok({ ...w, live: agentRunner.isAlive(w.id) }));
+  return c.json(ok({ ...w, live: agentRunner.isAlive(w.id), ptySize: agentRunner.getSize(w.id) }));
 });
 
 api.post("/tasks/:id/workspaces", async (c) => {
