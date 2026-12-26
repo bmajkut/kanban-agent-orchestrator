@@ -135,16 +135,6 @@ export function TopBar({
           />
         )}
       </div>
-      {project && (
-        <button
-          onClick={onProjectSettings}
-          aria-label="Project settings"
-          title="Project settings"
-          className="hidden h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg-hover hover:text-text sm:flex"
-        >
-          <GearIcon />
-        </button>
-      )}
       {project?.available === false && (
         <span className="hidden flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited xl:inline">repo unavailable</span>
       )}
@@ -374,7 +364,7 @@ function ProjectSwitcher({
           </MenuRow>
           {onSettings && (
             <MenuRow icon={<GearIcon className="text-text-muted" />} onClick={onSettings}>
-              Settings of current project
+              Project settings
             </MenuRow>
           )}
         </div>

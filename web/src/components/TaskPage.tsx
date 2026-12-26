@@ -6,35 +6,31 @@ import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { CreateWorkspaceModal, EditTaskModal } from "./TaskDialogs.tsx";
 import { useWorkspaceActions } from "./WorkspaceActions.tsx";
 import {
-  CloseIcon,
   DiffStat,
-  ExpandIcon,
   PRIORITIES,
   PriorityChip,
   STATUS_LABEL,
   STATUS_TEXT,
   agentLabel,
-  copyText,
   formatDate,
   statusDot,
   useEscape,
 } from "../ui.tsx";
 
-export type OpenFull = (opts: { workspaceId?: string; tab?: "terminal" | "diff" }) => void;
-
-// Wide task panel sliding in over the board (/tasks/:id): readable description, metadata in its
-// own column, and the task's workspaces with status, agent, branch and diff size.
-export function TaskDrawer({
+// Task page (/tasks/:id) — fills everything below the top bar. One place per action:
+// status/priority are edited inline, title/description via "Edit", a workspace row opens its
+// terminal, "+ New workspace" starts another agent session.
+export function TaskPage({
   taskId,
   project,
-  onClose,
-  onOpenFull,
+  onBack,
+  onOpenWorkspace,
   onTaskChanged,
 }: {
   taskId: string;
   project: Project | null;
-  onClose: () => void;
-  onOpenFull: OpenFull;
+  onBack: () => void;
+  onOpenWorkspace: (workspaceId: string) => void;
   onTaskChanged: () => void;
 }) {
   const { task, setTask, stages, workspaces, reloadWorkspaces, error: loadError } = useTask(taskId);
@@ -43,12 +39,11 @@ export function TaskDrawer({
   const [showCreate, setShowCreate] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [deleteBranches, setDeleteBranches] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [diffs, setDiffs] = useState<Record<string, { additions: number; deletions: number }>>({});
   const wsActions = useWorkspaceActions({ onChanged: reloadWorkspaces, onError: setError });
 
   const anyDialog = showEdit || showCreate || showDelete || !!wsActions.dialogs;
-  useEscape(useCallback(onClose, [onClose]), !anyDialog);
+  useEscape(useCallback(onBack, [onBack]), !anyDialog);
 
   // Diff size per active workspace — fetched once per set of workspaces, not on every poll.
   const activeIds = workspaces.filter((w) => w.status === "active").map((w) => w.id).join(",");
@@ -82,56 +77,46 @@ export function TaskDrawer({
     }
   };
 
-  const openPrimary = () => {
-    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces[0];
-    if (w) onOpenFull({ workspaceId: w.id });
-    else setShowCreate(true);
-  };
-
   const stage = stages.find((s) => s.id === task?.stageId);
   const attention: Workspace | undefined =
     workspaces.find((w) => w.runtimeStatus === "waiting-for-input") ?? workspaces.find((w) => w.runtimeStatus === "running");
 
   return (
-    <>
-      <div className="absolute inset-0 z-20 bg-black/50" onClick={onClose} />
-      <aside
-        aria-label="Task details"
-        className="absolute inset-y-0 right-0 z-30 flex w-full flex-col border-l border-border-strong bg-bg-elevated shadow-[-30px_0_60px_rgba(0,0,0,0.5)] md:w-[76%] md:min-w-[720px] lg:min-w-[960px]"
-      >
-        <div className="flex h-12 flex-shrink-0 items-center gap-2 border-b border-border pl-4 pr-2 text-sm text-text-muted sm:pl-6">
-          <span className="truncate">{project?.name}</span>
-          {stage && (
-            <>
-              <span aria-hidden="true">›</span>
-              <span className="truncate">{stage.name}</span>
-            </>
-          )}
-          <div className="flex-1" />
-          <button
-            onClick={() => {
-              copyText(location.href);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-            className="hidden h-[30px] rounded-md px-2.5 hover:bg-bg-hover hover:text-text sm:block"
-          >
-            {copied ? "Copied" : "Copy link"}
-          </button>
-          <IconButton label="Open full screen" onClick={() => onOpenFull({})}>
-            <ExpandIcon />
-          </IconButton>
-          <IconButton label="Close" onClick={onClose}>
-            <CloseIcon />
-          </IconButton>
-        </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-12 flex-shrink-0 items-center gap-2 border-b border-border bg-bg-elevated px-3 text-sm sm:px-5">
+        <button onClick={onBack} className="-ml-1 h-[30px] flex-shrink-0 rounded-md px-2 text-text-muted hover:bg-bg-hover hover:text-text">
+          ← Board
+        </button>
+        <span className="hidden min-w-0 truncate text-text-faint sm:inline">
+          {project?.name}
+          {stage && ` › ${stage.name}`}
+        </span>
+        <div className="flex-1" />
+        {task && (
+          <>
+            <button onClick={() => setShowEdit(true)} className="h-[30px] rounded-md border border-border-strong px-3 hover:bg-bg-hover">
+              Edit
+            </button>
+            <button
+              onClick={() => {
+                setDeleteBranches(false);
+                setShowDelete(true);
+              }}
+              className="h-[30px] rounded-md px-3 text-status-exited hover:bg-status-exited/10"
+            >
+              Delete
+            </button>
+          </>
+        )}
+      </div>
 
-        {loadError ? (
-          <div className="p-8 text-center text-text-muted">Task not found (it may have been deleted).</div>
-        ) : !task ? (
-          <div className="p-8 text-center text-text-muted">Loading task…</div>
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 py-6 sm:px-8 sm:py-7 lg:flex-row lg:gap-10">
+      {loadError ? (
+        <div className="p-8 text-center text-text-muted">Task not found (it may have been deleted).</div>
+      ) : !task ? (
+        <div className="p-8 text-center text-text-muted">Loading task…</div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex max-w-[1400px] flex-col gap-8 px-4 py-6 sm:px-8 sm:py-8 lg:flex-row lg:gap-12">
             {/* main column */}
             <div className="flex min-w-0 flex-1 flex-col gap-7">
               {error && <div className="rounded-lg bg-status-exited/15 px-3 py-2 text-sm text-status-exited">{error}</div>}
@@ -148,7 +133,7 @@ export function TaskDrawer({
                 </div>
               </div>
 
-              <section aria-label="Description" className="max-w-[72ch]">
+              <section aria-label="Description" className="max-w-[76ch]">
                 {task.description ? (
                   <p className="whitespace-pre-wrap text-[15px] leading-[1.65] text-[#d4d4dc]">{task.description}</p>
                 ) : (
@@ -165,66 +150,61 @@ export function TaskDrawer({
                 <div className="mb-2.5 flex items-center gap-2.5">
                   <h2 className="text-sm font-semibold">Workspaces</h2>
                   <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-muted">{workspaces.length}</span>
+                  <span className="hidden text-xs text-text-faint sm:inline">— click one to open its terminal</span>
                   <button
                     onClick={() => setShowCreate(true)}
-                    className="ml-auto h-8 rounded-lg border border-border-strong px-3 text-sm hover:bg-bg-hover"
+                    className="ml-auto h-8 rounded-lg bg-accent px-3 text-sm font-medium text-white hover:bg-accent-hover"
                   >
                     + New workspace
                   </button>
                 </div>
                 {workspaces.length === 0 ? (
                   <p className="rounded-[10px] border border-dashed border-border px-4 py-5 text-sm text-text-muted">
-                    No workspaces yet — create one and the worktree + agent session start automatically, with the description as the first prompt.
+                    No workspaces yet. A workspace is a git worktree with its own agent session — create one and the agent starts with the description as its first
+                    prompt.
                   </p>
                 ) : (
-                  <div className="rounded-[10px] border border-border">
+                  <ul className="rounded-[10px] border border-border">
                     {workspaces.map((w, i) => {
                       const d = diffs[w.id];
                       return (
-                        <div key={w.id} className={`flex items-center gap-3 bg-bg-panel px-4 py-3.5 first:rounded-t-[10px] last:rounded-b-[10px] ${i ? "border-t border-border" : ""}`}>
-                          <span className={`h-[9px] w-[9px] flex-shrink-0 rounded-full ${statusDot(w.runtimeStatus)}`} />
-                          <div className="flex min-w-0 flex-1 flex-col gap-1">
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              <span className="text-[14px] font-medium">{w.name}</span>
-                              <span className={`text-xs ${STATUS_TEXT[w.runtimeStatus]}`}>{STATUS_LABEL[w.runtimeStatus]}</span>
-                              {w.isPrimary && <span className="text-xs text-text-faint">primary</span>}
-                              {w.status === "archived" && <span className="rounded bg-bg px-1.5 text-xs text-text-faint">archived</span>}
-                            </div>
-                            <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text-faint">
-                              <span className="font-mono">{w.branch}</span>
-                              <span>{agentLabel(w.agentType)}</span>
-                              {d && <DiffStat {...d} />}
-                            </div>
-                          </div>
+                        <li key={w.id} className={`group relative ${i ? "border-t border-border" : ""}`}>
                           <button
-                            onClick={() => onOpenFull({ workspaceId: w.id })}
-                            className="h-[30px] flex-shrink-0 rounded-md border border-border-strong bg-bg-hover px-3 text-sm hover:text-white"
+                            onClick={() => onOpenWorkspace(w.id)}
+                            title="Open terminal"
+                            className={`flex w-full items-center gap-3 bg-bg-panel py-3.5 pl-4 pr-14 text-left transition-colors hover:bg-bg-hover ${
+                              i === 0 ? "rounded-t-[10px]" : ""
+                            } ${i === workspaces.length - 1 ? "rounded-b-[10px]" : ""}`}
                           >
-                            Terminal
+                            <span className={`h-[9px] w-[9px] flex-shrink-0 rounded-full ${statusDot(w.runtimeStatus)}`} />
+                            <span className="flex min-w-0 flex-1 flex-col gap-1">
+                              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="text-[14px] font-medium group-hover:text-white">{w.name}</span>
+                                <span className={`text-xs ${STATUS_TEXT[w.runtimeStatus]}`}>{STATUS_LABEL[w.runtimeStatus]}</span>
+                                {w.isPrimary && <span className="text-xs text-text-faint">primary</span>}
+                                {w.status === "archived" && <span className="rounded bg-bg px-1.5 text-xs text-text-faint">archived</span>}
+                              </span>
+                              <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text-faint">
+                                <span className="font-mono">{w.branch}</span>
+                                <span>{agentLabel(w.agentType)}</span>
+                                {d && <DiffStat {...d} />}
+                              </span>
+                            </span>
+                            <span className="text-lg text-text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-text" aria-hidden="true">
+                              ›
+                            </span>
                           </button>
-                          <button
-                            onClick={() => onOpenFull({ workspaceId: w.id, tab: "diff" })}
-                            className="hidden h-[30px] flex-shrink-0 rounded-md border border-border-strong px-3 text-sm text-text-muted hover:text-text sm:block"
-                          >
-                            Diff
-                          </button>
-                          {wsActions.renderMenu(w, { className: "relative flex-shrink-0", alwaysVisible: true })}
-                        </div>
+                          {wsActions.renderMenu(w, { className: "absolute right-3 top-1/2 -translate-y-1/2", alwaysVisible: true })}
+                        </li>
                       );
                     })}
-                  </div>
+                  </ul>
                 )}
               </section>
             </div>
 
             {/* meta column */}
-            <div className="flex w-full flex-shrink-0 flex-col gap-4 lg:w-[280px]">
-              <button
-                onClick={openPrimary}
-                className="h-10 rounded-[9px] bg-accent text-[14px] font-semibold text-white transition-colors hover:bg-accent-hover"
-              >
-                {workspaces.length ? "Open workspace" : "Start workspace"}
-              </button>
+            <div className="flex w-full flex-shrink-0 flex-col gap-3 lg:w-[300px]">
               <dl className="rounded-[10px] border border-border bg-bg-panel px-3.5 py-1">
                 <MetaRow label="Status">
                   <select
@@ -254,7 +234,6 @@ export function TaskDrawer({
                     ))}
                   </select>
                 </MetaRow>
-                {project && <MetaRow label="Project">{project.name}</MetaRow>}
                 {project && (
                   <MetaRow label="Base branch">
                     <span className="font-mono text-xs">{project.defaultBranch}</span>
@@ -263,25 +242,11 @@ export function TaskDrawer({
                 {project && <MetaRow label="Default agent">{agentLabel(project.defaultAgentType)}</MetaRow>}
                 <MetaRow label="Created">{formatDate(task.createdAt)}</MetaRow>
               </dl>
-              <div className="flex gap-2">
-                <button onClick={() => setShowEdit(true)} className="h-[34px] flex-1 rounded-lg border border-border-strong text-sm hover:bg-bg-hover">
-                  Edit task
-                </button>
-                <button
-                  onClick={() => {
-                    setDeleteBranches(false);
-                    setShowDelete(true);
-                  }}
-                  className="h-[34px] flex-1 rounded-lg border border-status-exited/50 text-sm text-status-exited hover:bg-status-exited/10"
-                >
-                  Delete
-                </button>
-              </div>
-              <p className="text-xs leading-[18px] text-text-faint">The description is sent as the agent's first prompt when a new workspace starts.</p>
+              <p className="px-1 text-xs leading-[18px] text-text-faint">The description is sent as the agent's first prompt when a new workspace starts.</p>
             </div>
           </div>
-        )}
-      </aside>
+        </div>
+      )}
 
       {task && showEdit && (
         <EditTaskModal
@@ -304,7 +269,7 @@ export function TaskDrawer({
             const w = await api.createWorkspace(task.id, opts);
             setShowCreate(false);
             onTaskChanged();
-            onOpenFull({ workspaceId: w.id });
+            onOpenWorkspace(w.id);
           }}
         />
       )}
@@ -323,7 +288,7 @@ export function TaskDrawer({
           onConfirm={async () => {
             await api.deleteTask(task.id, deleteBranches);
             onTaskChanged();
-            onClose();
+            onBack();
           }}
         >
           {workspaces.length > 0 && (
@@ -335,7 +300,7 @@ export function TaskDrawer({
         </ConfirmDialog>
       )}
       {wsActions.dialogs}
-    </>
+    </div>
   );
 }
 
@@ -345,18 +310,5 @@ function MetaRow({ label, children }: { label: string; children: React.ReactNode
       <dt className="text-text-muted">{label}</dt>
       <dd className="min-w-0 truncate text-right text-text">{children}</dd>
     </div>
-  );
-}
-
-export function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className="flex h-[30px] w-[30px] flex-shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
-    >
-      {children}
-    </button>
   );
 }

@@ -30,11 +30,12 @@ export function useWorkspaceActions({
   };
 
   // A plain render function (not a component) so the menu isn't remounted on every render.
-  const renderMenu = (workspace: Workspace, opts: { className?: string; alwaysVisible?: boolean } = {}) => (
+  const renderMenu = (workspace: Workspace, opts: { className?: string; alwaysVisible?: boolean; extraItems?: { label: string; onClick: () => void }[] } = {}) => (
     <WorkspaceActionsMenu
       workspace={workspace}
       className={opts.className}
       alwaysVisible={opts.alwaysVisible}
+      extraItems={opts.extraItems}
       open={menuFor === workspace.id}
       onToggle={() => setMenuFor((cur) => (cur === workspace.id ? null : workspace.id))}
       onArchive={() => {

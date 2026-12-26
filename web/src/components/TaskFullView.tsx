@@ -4,9 +4,9 @@ import type { Project } from "../types.ts";
 import { useTask } from "../useTask.ts";
 import { DiffView } from "./DiffView.tsx";
 import { Terminal } from "./Terminal.tsx";
-import { CreateWorkspaceModal, EditTaskModal } from "./TaskDialogs.tsx";
+import { CreateWorkspaceModal } from "./TaskDialogs.tsx";
 import { useWorkspaceActions } from "./WorkspaceActions.tsx";
-import { BranchIcon, CloseIcon, CopyIcon, PlusIcon, PriorityChip, agentLabel, copyText, formatDate, prioMeta, statusDot } from "../ui.tsx";
+import { BranchIcon, CloseIcon, PlusIcon, agentLabel, copyText, formatDate, prioMeta, statusDot } from "../ui.tsx";
 
 const DETAILS_KEY = "agent-board:task-details-open";
 
@@ -18,26 +18,23 @@ export function TaskFullView({
   workspaceId,
   tab,
   project,
-  onBoard,
-  onPanel,
+  onBack,
   onSelectWorkspace,
   onTab,
   onTaskChanged,
 }: {
   taskId: string;
-  workspaceId: string | null;
+  workspaceId: string;
   tab: "terminal" | "diff";
   project: Project | null;
-  onBoard: () => void;
-  onPanel: () => void;
+  onBack: () => void; // → the task page
   onSelectWorkspace: (id: string, opts?: { replace?: boolean }) => void;
   onTab: (tab: "terminal" | "diff") => void;
   onTaskChanged: () => void;
 }) {
-  const { task, setTask, stages, workspaces, reloadWorkspaces, error: loadError } = useTask(taskId);
+  const { task, stages, workspaces, reloadWorkspaces, error: loadError } = useTask(taskId);
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [showEdit, setShowEdit] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(() => localStorage.getItem(DETAILS_KEY) !== "false" && window.innerWidth >= 1024);
   const [diffStat, setDiffStat] = useState<{ additions: number; deletions: number } | null>(null);
   const wsActions = useWorkspaceActions({
@@ -45,28 +42,21 @@ export function TaskFullView({
     onError: setError,
     onDeleted: (w) => {
       const next = workspaces.find((x) => x.id !== w.id);
-      if (w.id === workspaceId) next ? onSelectWorkspace(next.id, { replace: true }) : onPanel();
+      if (w.id === workspaceId) next ? onSelectWorkspace(next.id, { replace: true }) : onBack();
     },
   });
 
   const sel = workspaces.find((w) => w.id === workspaceId) ?? null;
 
-  // No workspace in the URL yet → pick the primary / first active one once the list arrives.
-  useEffect(() => {
-    if (workspaceId || !workspaces.length) return;
-    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces[0];
-    onSelectWorkspace(w.id, { replace: true });
-  }, [workspaceId, workspaces.length]);
-
   // Selecting an active workspace starts/resumes its session so the terminal is live.
   const selActive = sel?.status === "active";
   useEffect(() => {
-    if (workspaceId && selActive) api.startSession(workspaceId).then(reloadWorkspaces).catch(() => {});
+    if (selActive) api.startSession(workspaceId).then(reloadWorkspaces).catch(() => {});
   }, [workspaceId, selActive]);
 
   useEffect(() => {
     setDiffStat(null);
-    if (!workspaceId || !selActive) return;
+    if (!selActive) return;
     let cancelled = false;
     api
       .diff(workspaceId)
@@ -85,50 +75,24 @@ export function TaskFullView({
       return !v;
     });
 
-  const changeStage = async (stageId: string) => {
-    if (!task) return;
-    try {
-      setTask(await api.updateTask(task.id, { stageId }));
-      onTaskChanged();
-    } catch (e: any) {
-      setError(e.message);
-    }
-  };
-
   if (loadError) return <div className="flex flex-1 items-center justify-center text-text-muted">Task not found (it may have been deleted).</div>;
   if (!task) return <div className="flex flex-1 items-center justify-center text-text-muted">Loading task…</div>;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* task header */}
-      <div className="flex flex-shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-bg-elevated px-3 py-2.5 sm:px-5">
-        <button onClick={onBoard} className="-ml-1 h-[30px] rounded-md px-2 text-sm text-text-muted hover:bg-bg-hover hover:text-text">
-          ← Board
+      {/* task header — back to the task page; the only other control toggles the description column */}
+      <div className="flex flex-shrink-0 items-center gap-3 border-b border-border bg-bg-elevated px-3 py-2.5 sm:px-5">
+        <button onClick={onBack} title="Back to task" className="-ml-1 h-[30px] flex-shrink-0 rounded-md px-2 text-sm text-text-muted hover:bg-bg-hover hover:text-text">
+          ← Task
         </button>
-        <h1 className="min-w-0 truncate text-lg font-semibold tracking-tight">{task.title}</h1>
-        <PriorityChip priority={task.priority} />
-        <select
-          value={task.stageId}
-          onChange={(e) => changeStage(e.target.value)}
-          aria-label="Status"
-          className="h-[30px] rounded-md border border-border-strong bg-bg-panel px-2 text-sm text-text outline-none focus:border-accent"
-        >
-          {stages.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <div className="flex-1" />
-        <button onClick={onPanel} className="hidden h-[30px] rounded-md border border-border-strong px-3 text-sm text-text-muted hover:text-text sm:block">
-          Panel view
-        </button>
+        <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight">{task.title}</h1>
         <button
           onClick={toggleDetails}
           aria-pressed={detailsOpen}
-          className={`h-[30px] rounded-md border px-3 text-sm ${detailsOpen ? "border-accent bg-accent/15 text-text" : "border-border-strong text-text-muted hover:text-text"}`}
+          title={detailsOpen ? "Hide task description" : "Show task description"}
+          className={`h-[30px] flex-shrink-0 rounded-md border px-3 text-sm ${detailsOpen ? "border-accent bg-accent/15 text-text" : "border-border-strong text-text-muted hover:text-text"}`}
         >
-          Task details
+          Description
         </button>
       </div>
       {error && <div className="bg-status-exited/15 px-5 py-2 text-sm text-status-exited">{error}</div>}
@@ -177,24 +141,21 @@ export function TaskFullView({
                     )}
                   </SegButton>
                 </div>
-                <button
-                  onClick={() => copyText(sel.branch)}
-                  title="Copy branch name"
-                  className="group flex min-w-0 items-center gap-1.5 rounded-md bg-bg-elevated px-2 py-1 font-mono text-xs text-text-muted hover:text-text"
-                >
+                <span className="flex min-w-0 items-center gap-1.5 rounded-md bg-bg-elevated px-2 py-1 font-mono text-xs text-text-muted">
                   <BranchIcon className="text-accent-hover" />
                   <span className="truncate">{sel.branch}</span>
-                  <CopyIcon className="opacity-0 transition-opacity group-hover:opacity-100" />
-                </button>
+                </span>
                 <span className="hidden font-mono text-xs text-text-faint md:inline">from {sel.baseBranch}</span>
                 <span className="hidden text-xs text-text-faint md:inline">{agentLabel(sel.agentType)}</span>
                 <div className="flex-1" />
-                {sel.worktreePath && (
-                  <button onClick={() => copyText(sel.worktreePath!)} title={sel.worktreePath} className="hidden h-7 rounded-md border border-border-strong px-2.5 text-xs text-text-muted hover:text-text sm:block">
-                    Copy path
-                  </button>
-                )}
-                {wsActions.renderMenu(sel, { className: "relative", alwaysVisible: true })}
+                {wsActions.renderMenu(sel, {
+                  className: "relative",
+                  alwaysVisible: true,
+                  extraItems: [
+                    { label: "Copy branch name", onClick: () => copyText(sel.branch) },
+                    ...(sel.worktreePath ? [{ label: "Copy worktree path", onClick: () => copyText(sel.worktreePath!) }] : []),
+                  ],
+                })}
               </div>
               <div className="min-h-0 flex-1">
                 {sel.status === "archived" ? (
@@ -233,10 +194,7 @@ export function TaskFullView({
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-text-muted">Task</h2>
               <div className="flex items-center gap-1">
-                <button onClick={() => setShowEdit(true)} className="h-7 rounded-md border border-border-strong px-2.5 text-sm text-text-muted hover:text-text">
-                  Edit
-                </button>
-                <button onClick={toggleDetails} aria-label="Hide task details" className="rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-text lg:hidden">
+                <button onClick={toggleDetails} aria-label="Hide task description" className="rounded-md p-1 text-text-muted hover:bg-bg-hover hover:text-text lg:hidden">
                   <CloseIcon />
                 </button>
               </div>
@@ -254,7 +212,7 @@ export function TaskFullView({
               </Meta>
               <Meta label="Created">{formatDate(task.createdAt)}</Meta>
             </div>
-            <p className="text-xs leading-[18px] text-text-faint">Hide this column with “Task details” to give the terminal the full width.</p>
+            <p className="text-xs leading-[18px] text-text-faint">Hide this column with “Description” to give the terminal the full width.</p>
           </aside>
         )}
       </div>
@@ -270,18 +228,6 @@ export function TaskFullView({
             setShowCreate(false);
             onTaskChanged();
             onSelectWorkspace(w.id);
-          }}
-        />
-      )}
-      {showEdit && (
-        <EditTaskModal
-          task={task}
-          stages={stages}
-          onClose={() => setShowEdit(false)}
-          onSaved={(updated) => {
-            setTask(updated);
-            setShowEdit(false);
-            onTaskChanged();
           }}
         />
       )}

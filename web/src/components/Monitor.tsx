@@ -126,7 +126,7 @@ export function Monitor({
               {isFocused && <span className="hidden flex-shrink-0 rounded-full bg-accent/20 px-2 py-0.5 text-[11px] text-[#c4bcff] sm:inline">typing here</span>}
               {w && (
                 <>
-                  <TileButton label="Open task full screen" onClick={() => onOpenWorkspace(w)}>
+                  <TileButton label="Open in full view" onClick={() => onOpenWorkspace(w)}>
                     <ExpandIcon size={14} />
                   </TileButton>
                   <TileButton label="Close this window" onClick={() => close(i)}>

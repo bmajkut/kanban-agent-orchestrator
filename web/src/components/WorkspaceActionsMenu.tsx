@@ -12,6 +12,7 @@ export function WorkspaceActionsMenu({
   onDelete,
   className = "absolute right-1 top-1.5",
   alwaysVisible = false,
+  extraItems = [],
 }: {
   workspace: Workspace;
   open: boolean;
@@ -21,6 +22,7 @@ export function WorkspaceActionsMenu({
   onDelete: () => void;
   className?: string;
   alwaysVisible?: boolean;
+  extraItems?: { label: string; onClick: () => void }[];
 }) {
   return (
     <div className={className}>
@@ -39,7 +41,12 @@ export function WorkspaceActionsMenu({
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={onToggle} />
-          <div className="absolute right-0 top-full z-30 mt-1 w-36 overflow-hidden rounded-lg border border-border bg-bg-elevated py-1 shadow-xl">
+          <div className="absolute right-0 top-full z-30 mt-1 w-48 overflow-hidden rounded-lg border border-border bg-bg-elevated py-1 shadow-xl">
+            {extraItems.map((it) => (
+              <MenuItem key={it.label} onClick={() => { it.onClick(); onToggle(); }}>
+                {it.label}
+              </MenuItem>
+            ))}
             {workspace.status === "active" ? (
               <MenuItem onClick={onArchive}>Archive</MenuItem>
             ) : (
