@@ -32,6 +32,7 @@ Frontend and backend are a **single origin** — hiding this one process behind 
 - Toolchain to compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
   (e.g. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
 - `git` (with worktree support) and `claude` (Claude Code CLI) — workspaces start the agent
+- For the agent team: `gh` logged in on the account that runs pm2 (`gh auth status`) and a working `git push` to `origin`
 - Project repositories must already exist on the server at the paths you point the app to (`repo_path`)
 
 ## First run (bootstrap)
@@ -68,6 +69,13 @@ pm2 startOrReload ecosystem.config.cjs
 ```
 Fork-mode reload = a brief restart. Live terminal sessions (in-memory PTY) drop, but
 `agent_session_id` and logs live in SQLite — reopening the terminal resumes via `--resume`.
+
+## Agent team
+
+- Before the first deployment of a version with the agent team, back up the database: `sqlite3 ~/.agent-board/agent-board.db ".backup $HOME/agent-board-backup.db"`. Schema changes are additive and automation is off by default.
+- Restarting while agents work is safe: interrupted actions go back to the queue and resume their session. The exception is a staging deployment in progress — it is not retried and waits for the user's decision.
+- Only one process runs the team on a given database. `npm run dev` next to pm2 shows "run by another KAO process".
+- Troubleshooting: `pm2 logs agent-board | grep team`, the sync status in the "Automation" dialog, runs in the agent's history.
 
 ## Spike: WebSocket through Tailscale Serve
 

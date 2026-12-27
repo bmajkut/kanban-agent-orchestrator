@@ -12,7 +12,7 @@ import {
   statusDot,
 } from "../ui.tsx";
 
-export type TopView = "board" | "monitor" | "task";
+export type TopView = "board" | "monitor" | "team" | "task";
 
 // The app's single navigation surface (replaces the old left sidebar): project switcher,
 // Board/Monitor views, task search, global Workspaces menu and "+ New task".
@@ -30,6 +30,8 @@ export function TopBar({
   onProjectSettings,
   onBoard,
   onMonitor,
+  onTeam,
+  waitingForMe,
   onNewTask,
   onOpenWorkspace,
   renderWorkspaceMenu,
@@ -48,6 +50,8 @@ export function TopBar({
   onProjectSettings: () => void;
   onBoard: () => void;
   onMonitor: () => void;
+  onTeam: () => void;
+  waitingForMe: number; // agent team tasks that need the user's decision
   onNewTask: () => void;
   onOpenWorkspace: (w: Workspace) => void;
   renderWorkspaceMenu: (w: Workspace) => React.ReactNode;
@@ -91,13 +95,13 @@ export function TopBar({
           onClick={() => setOpen((o) => (o === "projects" ? null : "projects"))}
           aria-expanded={open === "projects"}
           aria-haspopup="dialog"
-          className={`flex h-[34px] min-w-0 max-w-[38vw] items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors sm:max-w-none ${
+          className={`flex h-[34px] min-w-0 max-w-full items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors sm:max-w-none ${
             open === "projects" ? "border-accent bg-bg-hover ring-2 ring-accent/25" : "border-border-strong bg-bg-panel hover:bg-bg-hover"
           }`}
         >
-          {view === "monitor" ? (
-            // Monitor shows workspaces from every project; picking one here goes to its board.
-            <span className="truncate font-semibold" title="Monitor shows workspaces from all projects">
+          {view === "monitor" || view === "team" ? (
+            // Monitor and Team show workspaces from every project; picking one here goes to its board.
+            <span className="truncate font-semibold" title="This view covers all projects">
               All projects
             </span>
           ) : project ? (
@@ -150,6 +154,14 @@ export function TopBar({
         </NavButton>
         <NavButton active={view === "monitor"} onClick={onMonitor}>
           Monitor
+        </NavButton>
+        <NavButton active={view === "team"} onClick={onTeam}>
+          Team
+          {waitingForMe > 0 && (
+            <span title="Waiting for me" className="ml-1.5 rounded-full bg-status-waiting/20 px-1.5 text-[11px] text-status-waiting">
+              {waitingForMe}
+            </span>
+          )}
         </NavButton>
       </nav>
       {crumb && (
@@ -264,7 +276,7 @@ function NavButton({ active, onClick, className = "", children }: { active: bool
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={`${className} rounded-md px-2.5 py-1.5 text-sm transition-colors sm:px-3 ${active ? "bg-bg-hover font-medium text-text" : "text-text-muted hover:text-text"}`}
+      className={`${className} rounded-md px-1.5 py-1.5 text-sm transition-colors sm:px-3 ${active ? "bg-bg-hover font-medium text-text" : "text-text-muted hover:text-text"}`}
     >
       {children}
     </button>

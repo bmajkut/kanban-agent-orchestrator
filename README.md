@@ -18,6 +18,7 @@ PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + agent ses
 - Node ≥ 22, `git` (with worktree support)
 - **Claude Code CLI** (`claude`) logged in on the host — the default agent, and the only one with full session resume
 - Optional, only for the CLIs you actually pick per workspace, each logged in on the host: **Cursor** (`cursor-agent`), **Codex** (`codex`), **Gemini CLI** (`gemini`), **Aider** (`aider`), **OpenCode** (`opencode`), **GitHub Copilot CLI** (`copilot`)
+- For the agent team: **GitHub CLI** (`gh`) logged in with write access to the repo, and `git push` to `origin` without a password prompt
 - To compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
 
 ## Quick start
@@ -40,6 +41,27 @@ npm run dev        # backend :3001 + Vite :5174 (proxies /api, /ws)
 Open http://localhost:5174 (dev) → create a project (existing path, clone a URL, or init empty) → task → workspace.
 
 The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOARD_DATA_DIR`) is created and migrated automatically on server startup.
+
+## Agent team
+
+The "Team" column on the board. A monitor reads GitHub through `gh` every 2 minutes, and a dispatcher in the backend runs agents non-interactively (`claude -p`, within your Claude subscription):
+
+```
+issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework → your merge
+      → Release (staging) → Tester → issue closed / new issues
+```
+
+1. **Create team** on the board and describe how the agents should behave (agent card → "Behaviour").
+2. In **Automation**, check the stages, optionally configure staging, and click **Turn on**.
+3. The **Team** view collects everything waiting for your decision; **Stop all** stops every agent.
+
+- An issue declined by Triage stays on GitHub with a comment. Your new comment or "Triage again" starts another assessment.
+- Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.
+- KAO never merges and never deploys to production.
+
+> ⚠️ Developer, Tester and agents with full permissions run on your system account. Trust only authors you would give server access to, and protect the main branch on GitHub. A repo open to strangers needs agent isolation first.
+
+Tests: `npm test` (fake `gh` and `claude`, separate database).
 
 ## Configuration (env)
 

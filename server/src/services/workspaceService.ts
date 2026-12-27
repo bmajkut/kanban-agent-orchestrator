@@ -4,6 +4,7 @@ import { db } from "../db/index.ts";
 import { workspaces, tasks, projects } from "../db/schema.ts";
 import * as gitSvc from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { killWorkspaceRun } from "../agent/headlessRunner.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
 import { deleteClaudeSession } from "../util/claudeSession.ts";
 
@@ -81,7 +82,24 @@ export async function createWorkspace(taskId: string, opts: CreateWorkspaceOpts 
   return db.select().from(workspaces).where(eq(workspaces.id, id)).get();
 }
 
-function getWs(id: string) {
+// Workspace akcji zespołu: nowa gałąź dokładnie na wskazanym refie.
+export async function createAgentWorkspace(
+  taskId: string,
+  o: { agentId: string; action: string; name: string; branch: string; ref: string; baseBranch: string },
+) {
+  const { project } = projectForTask(taskId);
+  const branch = (await gitSvc.branchExists(project.repoPath, o.branch)) ? `${o.branch}-${nanoid(5).replace(/[^a-zA-Z0-9]/g, "x")}` : o.branch;
+  const worktreePath = gitSvc.worktreePathFor(project.repoPath, branch);
+  await gitSvc.worktreeAddAt(project.repoPath, worktreePath, branch, o.ref);
+  const id = nanoid();
+  const first = !db.select().from(workspaces).where(eq(workspaces.taskId, taskId)).get();
+  db.insert(workspaces)
+    .values({ id, taskId, name: o.name, branch, worktreePath, baseBranch: o.baseBranch, isPrimary: first, agentType: "claude", agentId: o.agentId, agentAction: o.action })
+    .run();
+  return getWs(id);
+}
+
+export function getWs(id: string) {
   const ws = db.select().from(workspaces).where(eq(workspaces.id, id)).get();
   if (!ws) throw new Error("workspace not found");
   return ws;
@@ -97,6 +115,7 @@ export async function archiveWorkspace(id: string) {
   const ws = getWs(id);
   const project = repoForWorkspace(ws);
   agentRunner.stop(id);
+  killWorkspaceRun(id);
   if (ws.worktreePath) {
     await gitSvc.worktreeRemove(project.repoPath, ws.worktreePath).catch(() => {});
   }
@@ -125,6 +144,7 @@ export async function deleteWorkspace(id: string, deleteBranch: boolean) {
   const ws = getWs(id);
   const project = repoForWorkspace(ws);
   agentRunner.stop(id);
+  killWorkspaceRun(id);
   if (ws.worktreePath) {
     await gitSvc.worktreeRemove(project.repoPath, ws.worktreePath).catch(() => {});
   } else {

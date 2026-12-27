@@ -26,6 +26,17 @@ export interface Task {
   priority: Priority;
   position: number;
   createdAt: number;
+  // agent team cycle (absent = manual task)
+  autoState?: string | null;
+  autoKind?: string | null;
+  waitReason?: string | null;
+  issueNumber?: number | null;
+  issueUrl?: string | null;
+  prNumber?: number | null;
+  prUrl?: string | null;
+  rounds?: number;
+  ownerAgentId?: string | null;
+  autoData?: Record<string, any> | null;
 }
 
 export type RuntimeStatus = "idle" | "running" | "waiting-for-input" | "exited";
@@ -44,6 +55,8 @@ export interface Workspace {
   isPrimary: boolean;
   createdAt: number;
   live?: boolean;
+  agentId?: string | null;
+  takenOver?: boolean;
   ptySize?: { cols: number; rows: number } | null; // current PTY geometry while the session is alive
   taskTitle?: string; // attached by the global workspace list API
   projectName?: string; // attached by the global workspace list API

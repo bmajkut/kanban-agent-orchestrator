@@ -21,6 +21,10 @@ export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
 // Subdirectory in the project repo where per-workspace worktrees are created.
 export const WORKTREES_SUBDIR = ".worktrees";
 
+// Binaria narzędzi (nadpisywalne w testach).
+export const CLAUDE_BIN = process.env.AGENT_BOARD_CLAUDE_BIN || "claude";
+export const GH_BIN = process.env.AGENT_BOARD_GH_BIN || "gh";
+
 // Default parent directory for repos created from the app (when a project is created
 // without pointing at an existing repo). Overridable via AGENT_BOARD_PROJECTS_DIR.
 export const PROJECTS_DIR = process.env.AGENT_BOARD_PROJECTS_DIR || join(homedir(), "agent-board-projects");

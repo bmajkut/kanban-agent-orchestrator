@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { workspaces, terminalLogs, tasks } from "../db/schema.ts";
 import { YOLO } from "../config.ts";
+import { isLocked } from "./sessionLocks.ts";
 import { resolveAgentType } from "./agentTypes.ts";
 import { resolveCommand } from "./resolveCommand.ts";
 
@@ -60,6 +61,8 @@ class AgentRunner {
 
     const ws = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
     if (!ws) throw new Error("workspace not found");
+    if (isLocked(workspaceId)) throw new Error("an agent action is running in this workspace");
+    if (ws.agentId && !ws.takenOver) throw new Error("this is an agent workspace — use \"Take over\"");
     if (!ws.worktreePath) throw new Error("workspace has no worktree on disk (archived?)");
 
     const agent = resolveAgentType(ws.agentType);

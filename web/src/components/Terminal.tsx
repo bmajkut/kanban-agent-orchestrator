@@ -8,13 +8,17 @@ import { FitAddon } from "@xterm/addon-fit";
 // With `controlSize={false}` (Monitor tiles that aren't the active one) it never resizes the
 // PTY — it renders at the session's own geometry (`ptySize`) and is scaled down to fit, so a
 // small tile can't squash the agent's TUI for the full-screen view.
+//
+// With `jobId` it shows a team agent's action log (read-only).
 export function Terminal({
   workspaceId,
+  jobId,
   controlSize = true,
   ptySize,
   onFocus,
 }: {
-  workspaceId: string;
+  workspaceId?: string;
+  jobId?: string;
   controlSize?: boolean;
   ptySize?: { cols: number; rows: number } | null;
   onFocus?: () => void;
@@ -42,7 +46,7 @@ export function Terminal({
     term.open(ref.current);
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws?workspaceId=${workspaceId}`);
+    const ws = new WebSocket(`${proto}://${location.host}/ws?${jobId ? `jobId=${jobId}` : `workspaceId=${workspaceId}`}`);
 
     const sendResize = () => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -100,7 +104,7 @@ export function Terminal({
       term.dispose();
       termRef.current = null;
     };
-  }, [workspaceId]);
+  }, [workspaceId, jobId]);
 
   // Switching mode (tile became / stopped being the active one) or the PTY size changed.
   useEffect(() => {

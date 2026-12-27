@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.ts";
 import type { Priority } from "../types.ts";
 import { useTask } from "../useTask.ts";
+import { TaskCycle } from "../team/Decision.tsx";
+import { TakeOver } from "../team/TakeOver.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { DiffView } from "./DiffView.tsx";
 import { Terminal } from "./Terminal.tsx";
@@ -69,6 +71,8 @@ export function TaskScreen({
 
   const sel = workspaces.find((w) => w.id === workspaceId) ?? null;
   const selActive = sel?.status === "active";
+  // A team agent's workspace is a read-only preview until the user takes it over.
+  const selPreview = !!sel?.agentId && !sel.takenOver;
 
   // No workspace chosen yet (/tasks/:id) → open the primary / first active one.
   useEffect(() => {
@@ -79,8 +83,8 @@ export function TaskScreen({
 
   // Selecting an active workspace starts/resumes its session so the terminal is live.
   useEffect(() => {
-    if (workspaceId && selActive) api.startSession(workspaceId).then(reloadWorkspaces).catch(() => {});
-  }, [workspaceId, selActive]);
+    if (workspaceId && selActive && !selPreview) api.startSession(workspaceId).then(reloadWorkspaces).catch(() => {});
+  }, [workspaceId, selActive, selPreview]);
 
   useEffect(() => {
     setDiffStat(null);
@@ -172,6 +176,7 @@ export function TaskScreen({
 
         {sel && (
           <>
+            <TakeOver workspace={sel} onDone={reloadWorkspaces} />
             <div className="flex flex-shrink-0 rounded-md border border-border p-px">
               <SegButton active={tab === "terminal"} onClick={() => onTab("terminal")}>
                 Terminal
@@ -208,18 +213,19 @@ export function TaskScreen({
           <span className="hidden md:inline">Task details</span>
         </button>
       </div>
+      <TaskCycle taskId={task.id} />
       {error && <div className="flex-shrink-0 bg-status-exited/15 px-4 py-1.5 text-sm text-status-exited">{error}</div>}
 
       <div className="relative min-h-0 flex-1">
         {/* terminal / diff on the full area */}
         <div className="absolute inset-0">
           {sel ? (
-            sel.status === "archived" ? (
+            sel.status === "archived" && (!selPreview || tab === "diff") ? (
               <div className="p-8 text-center text-text-muted">
                 Workspace archived (worktree removed from disk). Open its <b>⋮</b> menu and click <b>Resume</b> to recreate the worktree and session.
               </div>
             ) : tab === "terminal" ? (
-              <Terminal key={sel.id} workspaceId={sel.id} />
+              <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
             ) : (
               <DiffView key={sel.id} workspaceId={sel.id} />
             )

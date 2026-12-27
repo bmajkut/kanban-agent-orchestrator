@@ -75,5 +75,76 @@ if (!projectCols.some((c) => c.name === "default_agent_type")) {
   sqlite.exec("ALTER TABLE projects ADD COLUMN default_agent_type TEXT NOT NULL DEFAULT 'claude'");
 }
 
+// --- Zespół agentów: tabele i kolumny addytywne (stary kod je ignoruje). ---
+sqlite.exec(`
+  CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, instruction TEXT NOT NULL,
+    model TEXT, timeout_min INTEGER NOT NULL DEFAULT 60, enabled INTEGER NOT NULL DEFAULT 1,
+    trigger TEXT, schedule TEXT, output TEXT, permissions TEXT NOT NULL,
+    blocking INTEGER NOT NULL DEFAULT 0, schedule_cursor INTEGER,
+    created_at INTEGER NOT NULL, deleted_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_core ON agents(project_id, role) WHERE kind = 'core';
+
+  CREATE TABLE IF NOT EXISTS agent_jobs (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL, issue_id TEXT, task_id TEXT, workspace_id TEXT,
+    kind TEXT NOT NULL, dedupe_key TEXT NOT NULL UNIQUE, status TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0, publish_attempts INTEGER NOT NULL DEFAULT 0,
+    not_before INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, result TEXT, error TEXT,
+    session_id TEXT, pid INTEGER, created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_jobs_status ON agent_jobs(status);
+  CREATE INDEX IF NOT EXISTS idx_jobs_agent ON agent_jobs(agent_id);
+
+  CREATE TABLE IF NOT EXISTS agent_job_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL REFERENCES agent_jobs(id) ON DELETE CASCADE,
+    chunk TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_job_logs ON agent_job_logs(job_id);
+
+  CREATE TABLE IF NOT EXISTS github_issues (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL,
+    url TEXT NOT NULL, state TEXT NOT NULL, trusted INTEGER NOT NULL, comments TEXT NOT NULL,
+    last_user_comment_id TEXT, triage_status TEXT NOT NULL DEFAULT 'none', triage_reason TEXT,
+    triage_result TEXT, task_id TEXT, created_at TEXT NOT NULL,
+    UNIQUE(project_id, number)
+  );
+
+  CREATE TABLE IF NOT EXISTS project_automation (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0, since TEXT, repo TEXT, login TEXT,
+    trusted_authors TEXT NOT NULL DEFAULT '',
+    stage_todo TEXT, stage_progress TEXT, stage_review TEXT, stage_done TEXT,
+    staging_deploy_command TEXT NOT NULL DEFAULT '', staging_url TEXT NOT NULL DEFAULT '',
+    healthcheck_url TEXT NOT NULL DEFAULT '',
+    release_min_prs INTEGER NOT NULL DEFAULT 3, release_max_age_h INTEGER NOT NULL DEFAULT 24,
+    max_rounds INTEGER NOT NULL DEFAULT 3, max_open_prs INTEGER NOT NULL DEFAULT 3,
+    max_issues_per_run INTEGER NOT NULL DEFAULT 5,
+    untrusted_prs TEXT, last_sync_at INTEGER, last_error TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`);
+
+function addColumns(table: string, cols: Record<string, string>) {
+  const have = new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+  for (const [name, def] of Object.entries(cols)) {
+    if (!have.has(name)) sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`);
+  }
+}
+addColumns("tasks", {
+  auto_state: "TEXT", auto_kind: "TEXT", wait_reason: "TEXT", issue_number: "INTEGER", issue_url: "TEXT",
+  pr_number: "INTEGER", pr_url: "TEXT", pr_sha: "TEXT", pr_checks: "TEXT", rounds: "INTEGER NOT NULL DEFAULT 0",
+  owner_agent_id: "TEXT", merged_at: "INTEGER", release_task_id: "TEXT", auto_data: "TEXT",
+});
+addColumns("workspaces", { agent_id: "TEXT", agent_action: "TEXT", taken_over: "INTEGER NOT NULL DEFAULT 0" });
+
 export const db = drizzle(sqlite, { schema });
 export { schema };

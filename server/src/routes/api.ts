@@ -7,11 +7,13 @@ import * as gitSvc from "../git/gitService.ts";
 import * as wsSvc from "../services/workspaceService.ts";
 import * as fsSvc from "../services/fsService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { stageInUse, teamApi, teamOnProjectDelete, teamOnTaskDelete } from "./team.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
 
 const DEFAULT_STAGES = ["Todo", "In Progress", "In Review", "Done"];
 
 export const api = new Hono();
+api.route("/", teamApi);
 
 const ok = <T>(data: T) => ({ ok: true as const, data });
 const err = (message: string) => ({ ok: false as const, error: message });
@@ -74,6 +76,7 @@ api.patch("/projects/:id", async (c) => {
 
 api.delete("/projects/:id", async (c) => {
   const id = c.req.param("id");
+  teamOnProjectDelete(id);
   // Remove the worktree of every workspace in the project before deleting the records.
   const projectTasks = db.select().from(tasks).where(eq(tasks.projectId, id)).all();
   for (const t of projectTasks) {
@@ -157,6 +160,7 @@ api.delete("/stages/:id", (c) => {
   const id = c.req.param("id");
   const hasTasks = db.select().from(tasks).where(eq(tasks.stageId, id)).all();
   if (hasTasks.length > 0) return c.json(err("Stage contains tasks — move them first"), 400);
+  if (stageInUse(id)) return c.json(err("Stage is used by the agent team — change the stage mapping first"), 400);
   db.delete(stages).where(eq(stages.id, id)).run();
   return c.json(ok(true));
 });
@@ -243,6 +247,7 @@ api.post("/stages/:id/move-task", async (c) => {
 api.delete("/tasks/:id", async (c) => {
   const id = c.req.param("id");
   const deleteBranches = c.req.query("deleteBranches") === "true";
+  teamOnTaskDelete(id);
   // Cascade: each workspace → remove its worktree from disk + history (+ optionally the branch).
   const wss = db.select().from(workspaces).where(eq(workspaces.taskId, id)).all();
   for (const w of wss) await wsSvc.deleteWorkspace(w.id, deleteBranches).catch(() => {});

@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import type { Project, Stage, Task, Priority, Workspace, RuntimeStatus } from "../types.ts";
+import { GithubLinks, StateBadge } from "../team/Decision.tsx";
+import { TeamColumn } from "../team/TeamColumn.tsx";
+import { isWaiting, teamApi, type Agent, type Automation } from "../team/teamApi.ts";
 import { ErrorBanner, Field, Modal, ModalActions, PRIORITIES, STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot } from "../ui.tsx";
 
 // Most attention-worthy runtime status among a task's active workspaces (for the card chip).
@@ -36,6 +39,16 @@ export function Board({
   const [drop, setDrop] = useState<{ stageId: string; beforeId: string | null } | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
 
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [auto, setAuto] = useState<Automation | null>(null);
+  const busy = useRef(false); // dragging or saving a move — don't replace the tasks underneath
+
+  const loadTeam = async () => {
+    const [ag, au] = await Promise.all([teamApi.agents(project.id), teamApi.automation(project.id)]);
+    setAgents(ag);
+    setAuto(au);
+  };
+
   const load = async () => {
     const s = await api.listStages(project.id);
     setStages(s);
@@ -45,6 +58,18 @@ export function Board({
   useEffect(() => {
     load();
   }, [project.id, refreshKey]);
+
+  // The agent team changes the board in the background.
+  useEffect(() => {
+    const poll = () => {
+      if (busy.current) return;
+      api.listTasks(project.id).then((ts) => !busy.current && setTasks(ts)).catch(() => {});
+      loadTeam().catch(() => {});
+    };
+    loadTeam().catch(() => {});
+    const t = setInterval(poll, 4000);
+    return () => clearInterval(t);
+  }, [project.id]);
 
   useEffect(() => {
     if (!newTaskRequested) return;
@@ -61,6 +86,7 @@ export function Board({
 
   // Put a task into a column at `index` of that column (without the task itself).
   const moveTask = async (taskId: string, stageId: string, index: number) => {
+    busy.current = true;
     setTasks((ts) => {
       const ids = columnIds(ts, stageId).filter((id) => id !== taskId);
       ids.splice(index, 0, taskId);
@@ -69,6 +95,7 @@ export function Board({
     try {
       await api.moveTask(taskId, stageId, index);
     } finally {
+      busy.current = false;
       load();
     }
   };
@@ -119,6 +146,7 @@ export function Board({
   return (
     <>
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
+        <TeamColumn projectId={project.id} agents={agents} auto={auto} stages={stages} reload={() => void loadTeam()} onBoardChanged={() => void load()} />
         {stages.map((stage) => {
           const colTasks = tasks.filter((t) => t.stageId === stage.id && matches(t)).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt);
           return (
@@ -163,13 +191,17 @@ export function Board({
                       onDragStart={(e) => {
                         e.dataTransfer.effectAllowed = "move";
                         e.dataTransfer.setData("text/plain", t.id);
+                        busy.current = true;
                         setDragTask(t.id);
                       }}
-                      onDragEnd={endDrag}
+                      onDragEnd={() => {
+                        busy.current = false;
+                        endDrag();
+                      }}
                       onKeyDown={(e) => onCardKey(e, t)}
                       onClick={() => onOpenTask(t.id)}
                       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
-                      className={`block w-full cursor-grab rounded-[10px] border border-border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${
+                      className={`block w-full cursor-grab rounded-[10px] border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${isWaiting(t.autoState) ? "border-status-waiting/60" : "border-border"} ${
                         dragTask === t.id ? "opacity-40" : ""
                       } ${
                         lineAbove || lineBelow
@@ -190,7 +222,10 @@ export function Board({
                             {STATUS_LABEL[st]}
                           </span>
                         )}
+                        {t.autoState && t.autoState !== "closed" && <StateBadge state={t.autoState} />}
+                        <GithubLinks t={t} />
                       </div>
+                      {t.waitReason && t.autoState !== "closed" && <div className="mt-1.5 line-clamp-2 text-xs text-status-waiting">{t.waitReason}</div>}
                     </button>
                   );
                 })}

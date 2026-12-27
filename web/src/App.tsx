@@ -7,6 +7,8 @@ import { Board } from "./components/Board.tsx";
 import { TaskScreen } from "./components/TaskScreen.tsx";
 import { LayoutSwitch, Monitor, useMonitorLayout } from "./components/Monitor.tsx";
 import { NewProjectModal, ProjectSettingsModal } from "./components/ProjectModals.tsx";
+import { TeamView } from "./team/Decision.tsx";
+import { teamApi, type Overview } from "./team/teamApi.ts";
 import { useWorkspaceActions } from "./components/WorkspaceActions.tsx";
 
 const LAST_PROJECT_KEY = "agent-board:last-project";
@@ -16,16 +18,18 @@ type Route =
   | { name: "project"; projectId: string }
   | { name: "task"; taskId: string; full: boolean }
   | { name: "workspace"; workspaceId: string; tab: "terminal" | "diff" }
-  | { name: "monitor" };
+  | { name: "monitor" }
+  | { name: "team" };
 
 // URLs: /projects/:id (board) · /tasks/:id (board + task panel) · /tasks/:id/full (full-screen
-// task, no workspace yet) · /workspaces/:id[/diff] (full-screen task on that workspace) · /monitor.
+// task, no workspace yet) · /workspaces/:id[/diff] (full-screen task on that workspace) · /monitor · /team.
 function parseRoute(path: string): Route {
   const seg = path.split("/").filter(Boolean);
   if (seg[0] === "projects" && seg[1]) return { name: "project", projectId: seg[1] };
   if (seg[0] === "tasks" && seg[1]) return { name: "task", taskId: seg[1], full: seg[2] === "full" };
   if (seg[0] === "workspaces" && seg[1]) return { name: "workspace", workspaceId: seg[1], tab: seg[2] === "diff" ? "diff" : "terminal" };
   if (seg[0] === "monitor") return { name: "monitor" };
+  if (seg[0] === "team") return { name: "team" };
   return { name: "home" };
 }
 
@@ -57,6 +61,14 @@ export function App() {
   useEffect(() => {
     loadWorkspaces();
     const t = setInterval(loadWorkspaces, 4000);
+    return () => clearInterval(t);
+  }, []);
+  // Agent team state across projects (waiting decisions, running agents).
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const loadOverview = () => teamApi.overview().then(setOverview).catch(() => {});
+  useEffect(() => {
+    loadOverview();
+    const t = setInterval(loadOverview, 4000);
     return () => clearInterval(t);
   }, []);
   const wsActions = useWorkspaceActions({ onChanged: loadWorkspaces });
@@ -92,7 +104,7 @@ export function App() {
       ? route.projectId
       : routeTaskId && taskProject?.taskId === routeTaskId
         ? taskProject.projectId
-        : route.name === "home" || route.name === "monitor"
+        : route.name === "home" || route.name === "monitor" || route.name === "team"
           ? (projects.find((p) => p.id === lastProjectId) ?? projects[0])?.id ?? null
           : null;
   const project = projects.find((p) => p.id === activeProjectId) || null;
@@ -100,7 +112,7 @@ export function App() {
     if (project) localStorage.setItem(LAST_PROJECT_KEY, project.id);
   }, [project?.id]);
 
-  const view: TopView = route.name === "monitor" ? "monitor" : route.name === "workspace" || route.name === "task" ? "task" : "board";
+  const view: TopView = route.name === "monitor" ? "monitor" : route.name === "team" ? "team" : route.name === "workspace" || route.name === "task" ? "task" : "board";
   const toBoard = () => navigate(project ? `/projects/${project.id}` : "/");
   const openWorkspace = (w: Workspace) => navigate(`/workspaces/${w.id}`);
   const refreshBoard = () => {
@@ -121,6 +133,8 @@ export function App() {
   let body: React.ReactNode;
   if (route.name === "monitor") {
     body = <Monitor workspaces={workspaces} layout={layout} onOpenWorkspace={openWorkspace} />;
+  } else if (route.name === "team") {
+    body = <TeamView o={overview} reload={loadOverview} />;
   } else if (route.name === "workspace") {
     body = wsMissing ? (
       <Message>Workspace not found.</Message>
@@ -197,6 +211,8 @@ export function App() {
         onProjectSettings={() => setModal("settings")}
         onBoard={toBoard}
         onMonitor={() => navigate("/monitor")}
+        onTeam={() => navigate("/team")}
+        waitingForMe={overview?.waiting.length ?? 0}
         onNewTask={newTask}
         onOpenWorkspace={openWorkspace}
         renderWorkspaceMenu={(w) => wsActions.renderMenu(w)}
