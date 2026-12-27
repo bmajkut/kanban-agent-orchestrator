@@ -40,7 +40,7 @@ test("duża zmiana wymaga zgody właściciela, a nie agenta", async () => {
   await step();
   assert.equal(task("Przebudowa"), undefined);
   const kao = issue(n).comments[0];
-  assert.match(kao.body, /owner's approval/);
+  assert.match(kao.body, /zgoda właściciela/);
   // Agent powołuje się na komentarz KAO — to nie jest zgoda.
   script("Triage", { out: { ...TRIAGE_OK, size: "L", approval_comment_id: kao.id } });
   await good("POST", `/issues/${(await row(n)).id}/triage`, {});

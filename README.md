@@ -52,9 +52,10 @@ issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework →
 ```
 
 1. **Create team** on the board and describe how the agents should behave (agent card → "Behaviour").
-2. In **Automation**, check the stages, optionally configure staging, and click **Turn on**.
+2. In **Automation**, check the stages, optionally configure staging, and click **Turn on**. If the repo already has open issues or PRs, choose whether the team should take them on; anything new is picked up automatically.
 3. The **Team** view collects everything waiting for your decision; **Stop all** stops every agent.
 
+- An agent's workspace shows its **Activity**: what it says it is doing, with commands and their output folded underneath. "Take over" switches to a normal terminal.
 - An issue declined by Triage stays on GitHub with a comment. Your new comment or "Triage again" starts another assessment.
 - Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.
 - KAO never merges and never deploys to production.

@@ -16,6 +16,7 @@ export interface RunOptions {
   permissions: "read" | "full";
   timeoutMs: number;
   onText: (text: string) => void;
+  onEvent?: (event: any) => void;
   onStart?: (pid: number) => void;
 }
 
@@ -39,9 +40,20 @@ export function buildArgs(o: Pick<RunOptions, "schema" | "sessionId" | "resume" 
   return args;
 }
 
+// Environment without KAO's own settings: NODE_ENV=production would make npm skip dev dependencies,
+// and PORT / AGENT_BOARD_DATA_DIR would point the project's commands at the running KAO.
+const OWN = /^(axm_|pm_|PM2_|AGENT_BOARD_|NODE_CHANNEL_)/;
+const PM2 = ["node_version", "version", "unstable_restarts", "restart_time", "created_at", "status", "unique_id", "vizion_running", "km_link", "exec_mode", "name", "cwd", "exec_interpreter", "node_args", "env", "kill_timeout", "merge_logs", "vizion", "autostart", "autorestart", "max_restarts", "instance_var", "pmx", "automation", "treekill", "username", "windowsHide", "kill_retry_time", "namespace", "prev_restart_delay", "script", "exit_code", "agent-board", "NODE_APP_INSTANCE"];
+export function projectEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = { ...base };
+  const pm2 = "pm_id" in env;
+  for (const k of Object.keys(env)) if (OWN.test(k) || (pm2 && PM2.includes(k)) || ["NODE_ENV", "PORT", "HOST"].includes(k)) delete env[k];
+  return env;
+}
+
 // Agent działa na subskrypcji i bez poświadczeń GitHuba (ochrona przed przypadkiem, nie izolacja).
 export function agentEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env = { ...base };
+  const env = projectEnv(base);
   for (const k of Object.keys(env)) {
     if (["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT"].includes(k)) delete env[k];
     else if (k.startsWith("CLAUDE_CODE_") && k !== "CLAUDE_CODE_OAUTH_TOKEN") delete env[k];
@@ -164,6 +176,7 @@ export function runHeadless(o: RunOptions): Promise<RunResult> {
       }
       const text = renderEvent(ev);
       if (text) o.onText(text);
+      o.onEvent?.(ev);
     };
 
     proc.stdout!.setEncoding("utf8");

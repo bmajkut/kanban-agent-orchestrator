@@ -19,6 +19,17 @@ System SHALL uruchamiać akcje zespołu jako sesje bez terminala, które zaczyna
 - **WHEN** użytkownik otwiera workspace trwającej akcji
 - **THEN** widzi czytelny przebieg na żywo, tylko do odczytu
 
+#### Scenario: Czytelny przebieg
+
+- **WHEN** agent wykonuje akcję
+- **THEN** przebieg pokazuje jego zdania o kolejnych etapach, a polecenia z ich wynikami są zwinięte pod etapem, którego dotyczą
+- **AND** wynik akcji jest pokazany jako zwykłe podsumowanie
+
+#### Scenario: Środowisko projektu
+
+- **WHEN** KAO działa z własnymi ustawieniami, np. `NODE_ENV=production` lub `PORT`
+- **THEN** sesja agenta i polecenie wdrożenia na staging ich nie dziedziczą
+
 ### Requirement: Jedna sesja na workspace
 
 System SHALL dopuszczać najwyżej jedną sesję, terminalową lub nieinteraktywną, w danym workspace.

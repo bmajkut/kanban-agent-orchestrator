@@ -11,6 +11,11 @@ System SHALL ocenić każde skierowane issue zgodnie z instrukcją agenta Triage
 - **WHEN** użytkownik opisał w komentarzu sposób realizacji
 - **THEN** Triage uwzględnia go w ocenie, a po akceptacji wskazówki trafiają do taska
 
+#### Scenario: Język komentarza
+
+- **WHEN** agent napisał uzasadnienie po polsku lub po angielsku
+- **THEN** stałe zdania KAO w tym komentarzu są w tym samym języku
+
 ### Requirement: Task powstaje dopiero po akceptacji
 System SHALL utworzyć dokładnie jeden task dla zaakceptowanego issue, z linkiem, priorytetem, uzasadnieniem i ustaleniami dla Developera.
 

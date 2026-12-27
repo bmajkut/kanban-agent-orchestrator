@@ -96,9 +96,9 @@ async function syncPrs(projectId: string, cwd: string, repo: string): Promise<vo
     .all();
   for (const pr of open) {
     if (tracked.some((t) => t.prNumber === pr.number)) continue;
-    if (github.isFromKao(pr.body) || pr.base !== base || getApp(ignoredPr(projectId, pr.number))) continue; // PR agenta obsłuży jego publikacja
+    if (github.isFromKao(pr.body) || pr.base !== base) continue; // PR agenta obsłuży jego publikacja
     if (db.select().from(tasks).where(and(eq(tasks.projectId, projectId), eq(tasks.prNumber, pr.number))).get()) continue;
-    if (!cycle.isTrusted(projectId, pr.author)) {
+    if (!cycle.isTrusted(projectId, pr.author) || getApp(ignoredPr(projectId, pr.number))) {
       foreign.push({ number: pr.number, title: pr.title, author: pr.author, url: pr.url });
       continue;
     }

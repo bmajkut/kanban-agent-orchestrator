@@ -64,6 +64,7 @@ export const workspaces = sqliteTable("workspaces", {
   agentId: text("agent_id"),
   agentAction: text("agent_action"),
   takenOver: integer("taken_over", { mode: "boolean" }).notNull().default(false),
+  branchSha: text("branch_sha"), // the local branch was removed after the action; recreate it from here
 });
 
 export const terminalLogs = sqliteTable("terminal_logs", {
@@ -121,6 +122,21 @@ export const agentJobLogs = sqliteTable("agent_job_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   jobId: text("job_id").notNull(),
   chunk: text("chunk").notNull(),
+});
+
+// kind: text (the agent's words) | tool | attempt | error
+export const agentJobSteps = sqliteTable("agent_job_steps", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  jobId: text("job_id").notNull(),
+  kind: text("kind").notNull(),
+  toolId: text("tool_id"),
+  tool: text("tool"),
+  title: text("title").notNull(),
+  detail: text("detail"),
+  output: text("output"),
+  failed: integer("failed", { mode: "boolean" }).notNull().default(false),
+  at: integer("at").notNull(),
+  finishedAt: integer("finished_at"),
 });
 
 export interface IssueComment {

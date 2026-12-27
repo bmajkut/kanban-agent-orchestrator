@@ -10,7 +10,8 @@ import { ACTIVE, cancelJobs, enqueue, interruptRunning } from "../team/queue.ts"
 import { blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
 import { ignoredPr, syncProject } from "../team/monitor.ts";
 import * as cycle from "../team/cycle.ts";
-import { ensureAutomation, ensureTeam, getAgent, getApp, getAutomation, getProject, getTask, isPaused, listAgents, maxConcurrency, readJobLog, setApp } from "../team/store.ts";
+import { activity, getStep, workspaceActivity } from "../team/steps.ts";
+import { ensureAutomation, ensureTeam, getAgent, getApp, getAutomation, getJob, getProject, getTask, isPaused, listAgents, maxConcurrency, readJobLog, setApp } from "../team/store.ts";
 
 export const teamApi = new Hono();
 
@@ -101,16 +102,42 @@ teamApi.patch("/projects/:id/automation", h((c, b) => {
   kick();
   return getAutomation(cur.projectId);
 }));
-teamApi.post("/projects/:id/automation/enable", h(async (c) => {
+// What is already open on GitHub, so the user can decide whether the team should take it on.
+teamApi.get("/projects/:id/automation/existing", h(async (c) => {
+  const p = must(getProject(id(c)), "project");
+  const { repo, login } = await repoAccess(p.repoPath);
+  const issues = await github.listOpenIssues(p.repoPath, repo);
+  const authors = new Set([login, ...getAutomation(p.id)!.trustedAuthors.split(",").map((x) => x.trim())].map((x) => x.toLowerCase()));
+  return {
+    issues: issues.filter((i) => authors.has(i.author.toLowerCase()) && (cycle.issueByNumber(p.id, i.number)?.triageStatus ?? "none") === "none").length,
+    prs: (await untrackedPrs(p, repo)).filter((x) => authors.has(x.author.toLowerCase())).length,
+  };
+}));
+const repoAccess = (cwd: string) =>
+  github.repoInfo(cwd).catch((e) => {
+    throw new Bad(`no access to GitHub: ${e.message}`);
+  });
+const untrackedPrs = async (p: { id: string; repoPath: string; defaultBranch: string }, repo: string) =>
+  (await github.listOpenPrs(p.repoPath, repo)).filter(
+    (x) => !x.draft && x.base === p.defaultBranch && !github.isFromKao(x.body) && !db.select().from(tasks).where(and(eq(tasks.projectId, p.id), eq(tasks.prNumber, x.number))).get(),
+  );
+const triageAll = (projectId: string) =>
+  db.select().from(githubIssues).where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"), eq(githubIssues.trusted, true), eq(githubIssues.triageStatus, "none"))).all()
+    .filter((i) => cycle.requestTriage(i, "manual-all")).length;
+
+teamApi.post("/projects/:id/automation/enable", h(async (c, b) => {
   const p = must(getProject(id(c)), "project");
   ensureTeam(p.id);
   const a = getAutomation(p.id)!;
   if (STAGE_KEYS.some((k) => !a[k])) throw new Bad("map the board stages for the team's cycle first");
-  const info = await github.repoInfo(p.repoPath).catch((e) => {
-    throw new Bad(`no access to GitHub: ${e.message}`);
-  });
+  const info = await repoAccess(p.repoPath);
+  // PRs the user left out stay on the "not reviewed" list and can be sent to review one by one.
+  if (typeof b.existingPrs === "boolean") for (const x of await untrackedPrs(p, info.repo)) setApp(ignoredPr(p.id, x.number), b.existingPrs ? "" : "1");
   db.update(projectAutomation).set({ enabled: true, since: a.since ?? new Date().toISOString(), repo: info.repo, login: info.login, lastError: null }).where(eq(projectAutomation.projectId, p.id)).run();
-  void syncProject(p.id).then(tick);
+  void syncProject(p.id).then(() => {
+    if (b.existingIssues === true && getAutomation(p.id)?.enabled) triageAll(p.id);
+    tick();
+  });
   return getAutomation(p.id);
 }));
 teamApi.post("/projects/:id/automation/disable", h((c) => {
@@ -240,6 +267,12 @@ teamApi.post("/agents/:id/run", h((c, b) => {
   enqueue({ projectId: a.projectId, agentId: a.id, kind: "custom", key: `custom:${a.id}:manual:${nanoid(6)}`, payload: { hint: String(b.hint ?? "").trim() || null } });
   kick();
 }));
+teamApi.get("/jobs/:id/activity", h((c) => [activity(must(getJob(id(c)), "action"))]));
+teamApi.get("/workspaces/:id/activity", h((c) => workspaceActivity(id(c))));
+teamApi.get("/steps/:id", h((c) => {
+  const s = must(getStep(Number(id(c))), "step");
+  return { detail: s.detail, output: s.output };
+}));
 teamApi.get("/jobs/:id/log", h((c) => readJobLog(id(c))));
 
 /* ---------------- Issues ---------------- */
@@ -270,8 +303,7 @@ teamApi.post("/issues/:id/accept", h((c, b) => {
 }));
 teamApi.post("/projects/:id/issues/triage-all", h((c) => {
   enabledAutomation(id(c));
-  const rows = db.select().from(githubIssues).where(and(eq(githubIssues.projectId, id(c)), eq(githubIssues.state, "open"), eq(githubIssues.trusted, true), eq(githubIssues.triageStatus, "none"))).all();
-  const n = rows.filter((i) => cycle.requestTriage(i, "manual-all")).length;
+  const n = triageAll(id(c));
   kick();
   return n;
 }));

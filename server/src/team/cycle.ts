@@ -5,8 +5,9 @@ import { agentJobs, githubIssues, tasks, workspaces, type AgentJob, type GithubI
 import * as gitSvc from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
 import { isLocked } from "../agent/sessionLocks.ts";
-import { archiveWorkspace } from "../services/workspaceService.ts";
+import { archiveWorkspace, releaseAgentBranch } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
+import { phrases } from "./phrases.ts";
 import { activeJobs, cancelJobs, enqueue } from "./queue.ts";
 import { coreAgent, customAgents, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
 
@@ -159,7 +160,7 @@ export async function evaluateReviews(taskId: string): Promise<void> {
 
 export const isBlockingReview = (r: any) => r?.verdict === "request_changes" || (r?.findings ?? []).some((f: any) => f.severity === "blocking");
 export const formatReview = (r: any) =>
-  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${f.severity === "blocking" ? "Blocking" : "Suggestion"}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
+  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${phrases(r.summary)[f.severity === "blocking" ? "blocking" : "suggestion"]}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
 
 export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void> {
   let task = getTask(taskId)!;
@@ -230,9 +231,8 @@ export async function deliver(taskId: string, version: string | null, notes = ""
   const a = getAutomation(t.projectId)!;
   if (t.issueNumber) {
     const cwd = getProject(t.projectId)!.repoPath;
-    const body = version
-      ? `Delivered in version **${version}** (PR #${t.prNumber}) and confirmed on staging.${notes ? `\n\n${notes}` : ""}`
-      : `Delivered in PR #${t.prNumber}.`;
+    const p = phrases(notes || t.description);
+    const body = version ? `${p.deliveredIn(version, t.prNumber)}${notes ? `\n\n${notes}` : ""}` : p.delivered(t.prNumber);
     await github.commentOnce(cwd, a.repo!, "issue", t.issueNumber, body, version ? "tester" : "kao", `deliver-${t.id}`, version ?? "merge");
     await github.closeIssue(cwd, a.repo!, t.issueNumber, "completed");
     markIssueClosed(t.projectId, t.issueNumber, "Delivered");
@@ -252,7 +252,9 @@ export async function tidyWorkspaces(taskId: string, includeDev: boolean, onlyId
     const dev = w.agentAction === "develop";
     if ((dev && !includeDev) || w.takenOver || agentRunner.isAlive(w.id) || isLocked(w.id)) continue;
     if (dev && (await gitSvc.isDirty(w.worktreePath).catch(() => true))) continue;
-    await archiveWorkspace(w.id).catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
+    await archiveWorkspace(w.id)
+      .then(() => releaseAgentBranch(w.id))
+      .catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
   }
 }
 

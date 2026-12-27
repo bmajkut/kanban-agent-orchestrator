@@ -126,14 +126,29 @@ export async function archiveWorkspace(id: string) {
   return getWs(id);
 }
 
+// Removes the local branch of a finished agent action (review, release, test). Skipped when it holds
+// commits of its own that are not on the remote. Resuming the workspace recreates the branch from `branchSha`.
+export async function releaseAgentBranch(id: string): Promise<void> {
+  const ws = getWs(id);
+  if (!ws.agentId || ws.agentAction === "develop" || ws.status !== "archived" || ws.branchSha || !ws.branch.startsWith("kao/")) return;
+  const repo = repoForWorkspace(ws).repoPath;
+  if (!(await gitSvc.branchExists(repo, ws.branch))) return;
+  const sha = await gitSvc.revParse(repo, `refs/heads/${ws.branch}`);
+  const untouched = sha.startsWith(ws.branch.match(/-([0-9a-f]{7})(-\d+)?$/)?.[1] ?? "none"); // the name carries the starting commit
+  if (!untouched && Number((await gitSvc.git(repo, ["rev-list", "--count", sha, "--not", "--remotes"])).trim())) return;
+  await gitSvc.deleteBranch(repo, ws.branch, true);
+  db.update(workspaces).set({ branchSha: sha }).where(eq(workspaces.id, id)).run();
+}
+
 // Resuming (decision B): recreate the worktree at the SAME path/branch, status active.
 export async function resumeWorkspace(id: string) {
   const ws = getWs(id);
   const project = repoForWorkspace(ws);
   const worktreePath = gitSvc.worktreePathFor(project.repoPath, ws.branch);
-  await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, ws.branch);
+  if (ws.branchSha && !(await gitSvc.branchExists(project.repoPath, ws.branch))) await gitSvc.worktreeAddAt(project.repoPath, worktreePath, ws.branch, ws.branchSha);
+  else await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, ws.branch);
   db.update(workspaces)
-    .set({ status: "active", worktreePath, runtimeStatus: "idle" })
+    .set({ status: "active", worktreePath, runtimeStatus: "idle", branchSha: null })
     .where(eq(workspaces.id, id))
     .run();
   return getWs(id);

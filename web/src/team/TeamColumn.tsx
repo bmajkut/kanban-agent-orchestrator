@@ -44,6 +44,15 @@ export function TeamColumn({ projectId, agents, auto, stages, reload, onBoardCha
         </div>
       ) : (
         <>
+          {auto && !enabled && (
+            <div className="mx-2 mb-2 rounded-lg border border-status-waiting/40 bg-status-waiting/10 p-3 text-sm">
+              <p className="font-medium text-status-waiting">Automation is off</p>
+              <p className="mt-0.5 text-xs text-text-muted">The agents don't read GitHub or start any work.</p>
+              <button onClick={() => setPanel("automation")} className="mt-2 w-full rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-white hover:bg-accent-hover">
+                Turn on…
+              </button>
+            </div>
+          )}
           <button onClick={() => setOpen("new")} className="mx-2 mb-2 rounded-lg border border-dashed border-border px-2 py-1.5 text-left text-sm text-text-faint transition-colors hover:border-border-strong hover:bg-bg-hover hover:text-text">
             + Agent
           </button>

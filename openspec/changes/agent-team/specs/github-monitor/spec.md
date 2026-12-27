@@ -41,6 +41,12 @@ System SHALL po włączeniu automatyzacji automatycznie kierować do triage tylk
 - **WHEN** użytkownik włącza automatyzację w repo z otwartymi issues
 - **THEN** stare issues są na liście bez triage, a użytkownik może skierować do niego wybrane lub wszystkie
 
+#### Scenario: Zastane issues i PR-y
+
+- **WHEN** użytkownik włącza automatyzację w aplikacji, a repo ma otwarte issues lub PR-y
+- **THEN** wybiera osobno, czy zespół ma się nimi zająć
+- **AND** pominięte może później zlecić pojedynczo
+
 ### Requirement: Zaufani autorzy
 System SHALL automatycznie uruchamiać agentów tylko dla issues i PR zaufanych autorów. Domyślnie zaufane jest wyłącznie zalogowane konto `gh`. Komentarze innych osób MUST NOT trafiać do agentów.
 

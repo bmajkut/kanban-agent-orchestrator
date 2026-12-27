@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { navigate } from "../router.ts";
 import { Btn, ErrorBanner, Field, Modal } from "../ui.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
-import { Terminal } from "../components/Terminal.tsx";
+import { Activity, duration } from "./Activity.tsx";
 import { JOB_LABEL, OUTPUTS, OUTPUT_LABEL, TRIGGER_LABEL, teamApi, type Agent, type Job } from "./teamApi.ts";
 
 type Draft = Pick<Agent, "name" | "instruction" | "enabled" | "timeoutMin" | "permissions" | "blocking"> & { model: string; trigger: string; output: string; schedule: string };
@@ -230,9 +230,7 @@ function History({ agentId }: { agentId: string }) {
           </button>
           {open === j.id && (
             <div className="border-t border-border p-3">
-              {j.error && <ErrorBanner>{j.error}</ErrorBanner>}
-              {(j.result?.report || j.result?.summary || j.result?.reason) && <p className="mb-2 max-h-60 overflow-y-auto whitespace-pre-wrap text-sm text-text-muted">{j.result.report || j.result.summary || j.result.reason}</p>}
-              <div className="h-72"><Terminal key={j.id} jobId={j.id} /></div>
+              <div className="h-[60vh] overflow-hidden rounded-lg border border-border"><Activity key={j.id} jobId={j.id} /></div>
               {j.taskId && <Btn className="mt-2" onClick={() => navigate(`/tasks/${j.taskId}`)}>Open task</Btn>}
             </div>
           )}
@@ -240,8 +238,4 @@ function History({ agentId }: { agentId: string }) {
       ))}
     </div>
   );
-}
-function duration(from: number, to: number | null) {
-  const s = Math.round(((to ?? Date.now()) - from) / 1000);
-  return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
 }

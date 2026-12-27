@@ -25,5 +25,6 @@ if (step.commit) {
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "zmiana"]);
 }
 if (step.dirty) writeFileSync(step.dirty, "x");
+for (const e of step.events ?? []) emit(e);
 emit({ type: "assistant", message: { content: [{ type: "text", text: `pracuje ${role}` }] } });
 emit({ type: "result", is_error: false, result: "", structured_output: step.out });

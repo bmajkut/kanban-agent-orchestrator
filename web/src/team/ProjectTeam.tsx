@@ -26,6 +26,13 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
   useEffect(() => {
     teamApi.automation(projectId).then(setA).catch((e) => setError(e.message));
   }, [projectId]);
+  // What is already open on GitHub — asked only while automation is off.
+  const [existing, setExisting] = useState<{ issues: number; prs: number } | null>(null);
+  const [take, setTake] = useState({ existingIssues: false, existingPrs: false });
+  const off = a?.enabled === false;
+  useEffect(() => {
+    if (off) teamApi.existing(projectId).then(setExisting).catch((e) => setError(e.message));
+  }, [projectId, off]);
   const set = (v: Partial<Automation>) => setA((x) => (x ? { ...x, ...v } : x));
   const save = () => {
     const v: any = {};
@@ -66,9 +73,28 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
             <Btn kind="danger" disabled={busy} onClick={() => act(() => teamApi.disable(projectId), "Turned off")}>Turn off</Btn>
           </>
         ) : (
-          <Btn kind="primary" disabled={busy} onClick={() => act(async () => { await save(); await teamApi.enable(projectId); }, "Turned on")}>Turn on</Btn>
+          <Btn kind="primary" disabled={busy || !existing} onClick={() => act(async () => { await save(); await teamApi.enable(projectId, take); }, "Turned on")}>Turn on</Btn>
         )}
       </div>
+
+      {off && existing && existing.issues + existing.prs > 0 && (
+        <fieldset className="mb-4 rounded-lg border border-border p-3 text-sm">
+          <legend className="px-1 text-xs text-text-muted">Already open on GitHub</legend>
+          {existing.issues > 0 && (
+            <label className="flex items-center gap-2 py-0.5">
+              <input type="checkbox" checked={take.existingIssues} onChange={(e) => setTake({ ...take, existingIssues: e.target.checked })} className="accent-accent" />
+              Send open issues to triage ({existing.issues})
+            </label>
+          )}
+          {existing.prs > 0 && (
+            <label className="flex items-center gap-2 py-0.5">
+              <input type="checkbox" checked={take.existingPrs} onChange={(e) => setTake({ ...take, existingPrs: e.target.checked })} className="accent-accent" />
+              Review open PRs and comment on them ({existing.prs})
+            </label>
+          )}
+          <p className="mt-1 text-xs text-text-faint">Everything new is picked up automatically. You can also send the rest one by one from "Issues".</p>
+        </fieldset>
+      )}
 
       <h3 className="mb-2 text-sm font-semibold">Board stages</h3>
       <div className="grid gap-x-3 sm:grid-cols-4">
@@ -187,7 +213,7 @@ export function IssuesModal({ projectId, enabled, onClose, onChanged }: { projec
       </div>
       {!!data?.foreignPrs.length && (
         <>
-          <h3 className="mb-2 mt-4 text-sm font-semibold">PRs from untrusted authors</h3>
+          <h3 className="mb-2 mt-4 text-sm font-semibold">PRs left out of review</h3>
           {data.foreignPrs.map((p) => (
             <div key={p.number} className="mb-1.5 flex items-center gap-2 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm">
               <a href={p.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">#{p.number} {p.title} <span className="text-text-faint">({p.author})</span></a>

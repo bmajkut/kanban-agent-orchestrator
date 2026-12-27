@@ -1,3 +1,4 @@
+import { projectEnv } from "./headlessRunner.ts";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -106,7 +107,7 @@ class AgentRunner {
         cols: 80,
         rows: 24,
         cwd: ws.worktreePath,
-        env: { ...process.env, TERM: "xterm-256color" } as { [k: string]: string },
+        env: { ...projectEnv(), TERM: "xterm-256color" } as { [k: string]: string },
       });
     } catch (e: any) {
       throw new Error(`failed to start '${agent.command}' (${command}): ${e?.message || e}`);

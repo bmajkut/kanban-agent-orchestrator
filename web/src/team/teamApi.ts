@@ -34,6 +34,21 @@ export interface Job {
   startedAt: number | null;
   finishedAt: number | null;
 }
+export interface Step {
+  id: number;
+  kind: "text" | "tool" | "attempt" | "error";
+  tool: string | null;
+  title: string;
+  failed: boolean;
+  at: number;
+  finishedAt: number | null;
+  more: boolean;
+}
+export interface JobActivity extends Omit<Job, "subject" | "taskId" | "workspaceId"> {
+  agentName: string;
+  plan: string | null;
+  steps: Step[];
+}
 export interface Automation {
   projectId: string;
   enabled: boolean;
@@ -105,7 +120,8 @@ export const teamApi = {
   settings: (maxConcurrency: number) => req("PATCH", "/team/settings", { maxConcurrency }),
   automation: (p: string) => req<Automation>("GET", `/projects/${p}/automation`),
   saveAutomation: (p: string, v: Partial<Automation>) => req<Automation>("PATCH", `/projects/${p}/automation`, v),
-  enable: (p: string) => req<Automation>("POST", `/projects/${p}/automation/enable`),
+  existing: (p: string) => req<{ issues: number; prs: number }>("GET", `/projects/${p}/automation/existing`),
+  enable: (p: string, v: { existingIssues: boolean; existingPrs: boolean }) => req<Automation>("POST", `/projects/${p}/automation/enable`, v),
   disable: (p: string) => req<Automation>("POST", `/projects/${p}/automation/disable`),
   sync: (p: string) => req<Automation>("POST", `/projects/${p}/sync`),
   release: (p: string) => req<Task>("POST", `/projects/${p}/release`),
@@ -115,6 +131,9 @@ export const teamApi = {
   saveAgent: (id: string, v: Partial<Agent>) => req<Agent>("PATCH", `/agents/${id}`, v),
   deleteAgent: (id: string) => req("DELETE", `/agents/${id}`),
   rules: (id: string) => req<{ contract: string; defaultInstruction: string | null }>("GET", `/agents/${id}/rules`),
+  jobActivity: (id: string) => req<JobActivity[]>("GET", `/jobs/${id}/activity`),
+  workspaceActivity: (id: string) => req<JobActivity[]>("GET", `/workspaces/${id}/activity`),
+  step: (id: number) => req<{ detail: string | null; output: string | null }>("GET", `/steps/${id}`),
   jobs: (id: string) => req<Job[]>("GET", `/agents/${id}/jobs`),
   run: (id: string, hint: string) => req("POST", `/agents/${id}/run`, { hint }),
   issues: (p: string) => req<{ issues: Issue[]; foreignPrs: ForeignPr[] }>("GET", `/projects/${p}/issues`),

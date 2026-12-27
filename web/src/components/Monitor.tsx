@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Workspace } from "../types.ts";
+import { Activity } from "../team/Activity.tsx";
 import { Terminal } from "./Terminal.tsx";
 import { CloseIcon, ChevronDownIcon, ExpandIcon, PlusIcon, SearchIcon, STATUS_LABEL, STATUS_TEXT, statusDot } from "../ui.tsx";
 
@@ -140,7 +141,9 @@ export function Monitor({
             </div>
 
             <div className="min-h-0 flex-1">
-              {w ? (
+              {w?.agentId && !w.takenOver ? (
+                <Activity key={w.id} workspaceId={w.id} />
+              ) : w ? (
                 <Terminal
                   key={w.id}
                   workspaceId={w.id}
