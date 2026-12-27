@@ -4,8 +4,7 @@ import { navigate, usePath } from "./router.ts";
 import type { Project, Workspace } from "./types.ts";
 import { TopBar, type TopView } from "./components/TopBar.tsx";
 import { Board } from "./components/Board.tsx";
-import { TaskDrawer, type OpenFull } from "./components/TaskDrawer.tsx";
-import { TaskFullView } from "./components/TaskFullView.tsx";
+import { TaskScreen } from "./components/TaskScreen.tsx";
 import { LayoutSwitch, Monitor, useMonitorLayout } from "./components/Monitor.tsx";
 import { NewProjectModal, ProjectSettingsModal } from "./components/ProjectModals.tsx";
 import { useWorkspaceActions } from "./components/WorkspaceActions.tsx";
@@ -101,7 +100,7 @@ export function App() {
     if (project) localStorage.setItem(LAST_PROJECT_KEY, project.id);
   }, [project?.id]);
 
-  const view: TopView = route.name === "monitor" ? "monitor" : route.name === "workspace" || (route.name === "task" && route.full) ? "task" : "board";
+  const view: TopView = route.name === "monitor" ? "monitor" : route.name === "workspace" || route.name === "task" ? "task" : "board";
   const toBoard = () => navigate(project ? `/projects/${project.id}` : "/");
   const openWorkspace = (w: Workspace) => navigate(`/workspaces/${w.id}`);
   const refreshBoard = () => {
@@ -109,8 +108,10 @@ export function App() {
     loadWorkspaces();
   };
 
-  const openFull = (taskId: string): OpenFull => ({ workspaceId, tab }) =>
-    navigate(workspaceId ? `/workspaces/${workspaceId}${tab === "diff" ? "/diff" : ""}` : `/tasks/${taskId}/full`);
+  // Old /tasks/:id/full links → the task page (it lists the workspaces).
+  useEffect(() => {
+    if (route.name === "task" && route.full) navigate(`/tasks/${route.taskId}`, { replace: true });
+  }, [route.name === "task" && route.full]);
 
   const newTask = () => {
     if (view !== "board") toBoard();
@@ -126,29 +127,25 @@ export function App() {
     ) : !routeWs ? (
       <Message>Loading workspace…</Message>
     ) : (
-      <TaskFullView
+      <TaskScreen
         key={routeWs.taskId}
         taskId={routeWs.taskId}
         workspaceId={routeWs.id}
         tab={route.tab}
-        project={project}
         onBoard={toBoard}
-        onPanel={() => navigate(`/tasks/${routeWs.taskId}`)}
         onSelectWorkspace={(id, opts) => navigate(`/workspaces/${id}${route.tab === "diff" ? "/diff" : ""}`, opts)}
         onTab={(tab) => navigate(`/workspaces/${routeWs.id}${tab === "diff" ? "/diff" : ""}`, { replace: true })}
         onTaskChanged={refreshBoard}
       />
     );
-  } else if (route.name === "task" && route.full) {
+  } else if (route.name === "task") {
     body = (
-      <TaskFullView
+      <TaskScreen
         key={route.taskId}
         taskId={route.taskId}
         workspaceId={null}
         tab="terminal"
-        project={project}
         onBoard={toBoard}
-        onPanel={() => navigate(`/tasks/${route.taskId}`)}
         onSelectWorkspace={(id, opts) => navigate(`/workspaces/${id}`, opts)}
         onTab={() => {}}
         onTaskChanged={refreshBoard}
@@ -156,8 +153,7 @@ export function App() {
     );
   } else if (project) {
     body = (
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        <Board
+      <Board
           key={project.id}
           project={project}
           search={search}
@@ -165,22 +161,10 @@ export function App() {
           newTaskRequested={newTaskRequested}
           onNewTaskHandled={() => setNewTaskRequested(false)}
           refreshKey={boardRefresh}
-          activeTaskId={route.name === "task" ? route.taskId : null}
           onOpenTask={(id) => navigate(`/tasks/${id}`)}
         />
-        {route.name === "task" && (
-          <TaskDrawer
-            key={route.taskId}
-            taskId={route.taskId}
-            project={project}
-            onClose={toBoard}
-            onOpenFull={openFull(route.taskId)}
-            onTaskChanged={refreshBoard}
-          />
-        )}
-      </div>
     );
-  } else if (!projectsLoaded || (route.name === "task" && !taskProject)) {
+  } else if (!projectsLoaded) {
     body = <Message>Loading…</Message>;
   } else {
     body = (

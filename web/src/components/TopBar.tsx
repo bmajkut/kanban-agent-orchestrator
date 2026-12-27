@@ -95,7 +95,12 @@ export function TopBar({
             open === "projects" ? "border-accent bg-bg-hover ring-2 ring-accent/25" : "border-border-strong bg-bg-panel hover:bg-bg-hover"
           }`}
         >
-          {project ? (
+          {view === "monitor" ? (
+            // Monitor shows workspaces from every project; picking one here goes to its board.
+            <span className="truncate font-semibold" title="Monitor shows workspaces from all projects">
+              All projects
+            </span>
+          ) : project ? (
             <>
               <span className={`h-[7px] w-[7px] flex-shrink-0 rounded-full ${project.available === false ? "bg-status-exited" : "bg-status-running"}`} />
               <span className="truncate font-semibold">{project.name}</span>
@@ -135,16 +140,6 @@ export function TopBar({
           />
         )}
       </div>
-      {project && (
-        <button
-          onClick={onProjectSettings}
-          aria-label="Project settings"
-          title="Project settings"
-          className="hidden h-[34px] w-[34px] flex-shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg-hover hover:text-text sm:flex"
-        >
-          <GearIcon />
-        </button>
-      )}
       {project?.available === false && (
         <span className="hidden flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited xl:inline">repo unavailable</span>
       )}
@@ -374,7 +369,7 @@ function ProjectSwitcher({
           </MenuRow>
           {onSettings && (
             <MenuRow icon={<GearIcon className="text-text-muted" />} onClick={onSettings}>
-              Settings of current project
+              Project settings
             </MenuRow>
           )}
         </div>

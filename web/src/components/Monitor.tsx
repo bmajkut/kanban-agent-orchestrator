@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Workspace } from "../types.ts";
 import { Terminal } from "./Terminal.tsx";
-import { CloseIcon, ChevronDownIcon, ExpandIcon, PlusIcon, STATUS_LABEL, STATUS_TEXT, statusDot } from "../ui.tsx";
+import { CloseIcon, ChevronDownIcon, ExpandIcon, PlusIcon, SearchIcon, STATUS_LABEL, STATUS_TEXT, statusDot } from "../ui.tsx";
 
 const STORE_KEY = "agent-board:monitor";
 const MAX_SLOTS = 6;
@@ -113,6 +113,9 @@ export function Monitor({
                 {w ? (
                   <>
                     <span className={`h-2 w-2 flex-shrink-0 rounded-full ${statusDot(w.runtimeStatus)}`} />
+                    {w.projectName && (
+                      <span className="hidden max-w-[160px] flex-shrink-0 truncate rounded bg-accent/15 px-1.5 py-px text-[11px] text-[#b9b0ff] sm:inline">{w.projectName}</span>
+                    )}
                     <span className="truncate font-medium">{w.taskTitle || w.name}</span>
                     <span className={`hidden flex-shrink-0 text-xs sm:inline ${STATUS_TEXT[w.runtimeStatus]}`}>{STATUS_LABEL[w.runtimeStatus]}</span>
                   </>
@@ -126,7 +129,7 @@ export function Monitor({
               {isFocused && <span className="hidden flex-shrink-0 rounded-full bg-accent/20 px-2 py-0.5 text-[11px] text-[#c4bcff] sm:inline">typing here</span>}
               {w && (
                 <>
-                  <TileButton label="Open task full screen" onClick={() => onOpenWorkspace(w)}>
+                  <TileButton label="Open in full view" onClick={() => onOpenWorkspace(w)}>
                     <ExpandIcon size={14} />
                   </TileButton>
                   <TileButton label="Close this window" onClick={() => close(i)}>
@@ -160,40 +163,128 @@ export function Monitor({
             {picker === i && (
               <>
                 <div className="fixed inset-0 z-20" onClick={() => setPicker(null)} />
-                <div
-                  role="listbox"
-                  aria-label={`Choose workspace for window ${i + 1}`}
-                  className="absolute left-2 top-11 z-30 max-h-[calc(100%-52px)] w-[min(380px,calc(100%-16px))] overflow-y-auto rounded-[10px] border border-border-strong bg-bg-panel p-1.5 shadow-2xl"
-                >
-                  <div className="px-2 pb-1.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-text-faint">Show in window {i + 1}</div>
-                  {options.map((o) => {
-                    const at = visible.indexOf(o.id);
-                    return (
-                      <button
-                        key={o.id}
-                        role="option"
-                        aria-selected={at === i}
-                        onClick={() => assign(i, o.id)}
-                        className={`flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-bg-hover ${at === i ? "bg-bg-hover" : ""}`}
-                      >
-                        <span className={`h-2 w-2 flex-shrink-0 rounded-full ${statusDot(o.runtimeStatus)}`} />
-                        <span className="flex min-w-0 flex-1 flex-col gap-px">
-                          <span className="truncate text-sm font-medium">{o.taskTitle || o.name}</span>
-                          <span className="truncate text-[11px] text-text-faint">
-                            {o.projectName} · {STATUS_LABEL[o.runtimeStatus]}
-                          </span>
-                        </span>
-                        {at !== -1 && <span className="flex-shrink-0 text-[11px] text-text-faint">{at === i ? "shown here" : `in window ${at + 1}`}</span>}
-                      </button>
-                    );
-                  })}
-                  {options.length === 0 && <p className="px-2 py-3 text-sm text-text-muted">No active workspaces — start one from a task.</p>}
-                </div>
+                <WorkspacePicker
+                  windowNum={i + 1}
+                  options={options}
+                  visible={visible}
+                  current={i}
+                  onPick={(wid) => assign(i, wid)}
+                  onClose={() => setPicker(null)}
+                />
               </>
             )}
           </section>
         );
       })}
+    </div>
+  );
+}
+
+const PROJECT_FILTER_KEY = "agent-board:monitor-project";
+
+// The per-window list: workspaces from every project, searchable, filterable by project and
+// grouped by project. Picking one that another window already shows swaps the two windows.
+function WorkspacePicker({
+  windowNum,
+  options,
+  visible,
+  current,
+  onPick,
+  onClose,
+}: {
+  windowNum: number;
+  options: Workspace[];
+  visible: (string | null)[];
+  current: number;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [proj, setProj] = useState<string | null>(() => localStorage.getItem(PROJECT_FILTER_KEY));
+  const projectOf = (w: Workspace) => w.projectName || "Other";
+  const projects = [...new Set(options.map(projectOf))].sort((a, b) => a.localeCompare(b));
+  const activeProj = proj && projects.includes(proj) ? proj : null;
+  const q = query.trim().toLowerCase();
+  const matches = options.filter(
+    (w) =>
+      (!activeProj || projectOf(w) === activeProj) &&
+      (!q || [w.taskTitle, w.name, w.branch, w.projectName].some((x) => x?.toLowerCase().includes(q))),
+  );
+  const groups = projects.map((p) => ({ name: p, items: matches.filter((w) => projectOf(w) === p) })).filter((g) => g.items.length);
+  const pickProject = (p: string | null) => {
+    setProj(p);
+    if (p) localStorage.setItem(PROJECT_FILTER_KEY, p);
+    else localStorage.removeItem(PROJECT_FILTER_KEY);
+  };
+  const chip = (active: boolean) =>
+    `h-6 flex-shrink-0 rounded-full border px-2.5 text-xs ${active ? "border-accent bg-accent/20 text-text" : "border-border-strong text-text-muted hover:text-text"}`;
+
+  return (
+    <div
+      role="dialog"
+      aria-label={`Choose workspace for window ${windowNum}`}
+      className="absolute left-2 top-11 z-30 flex max-h-[calc(100%-52px)] w-[min(420px,calc(100%-16px))] flex-col rounded-[10px] border border-border-strong bg-bg-panel shadow-2xl"
+    >
+      <div className="flex flex-shrink-0 items-center gap-2 border-b border-border px-2.5 py-2">
+        <SearchIcon size={14} className="flex-shrink-0 text-text-muted" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && matches[0]) onPick(matches[0].id);
+          }}
+          placeholder="Search tasks in all projects…"
+          aria-label="Search tasks"
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-faint"
+        />
+        <span className="flex-shrink-0 text-[11px] text-text-faint">window {windowNum}</span>
+        <button onClick={onClose} aria-label="Close list" className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text">
+          <CloseIcon size={13} />
+        </button>
+      </div>
+      {projects.length > 1 && (
+        <div role="group" aria-label="Filter by project" className="flex flex-shrink-0 flex-wrap gap-1 px-2.5 pb-1 pt-2">
+          <button onClick={() => pickProject(null)} aria-pressed={!activeProj} className={chip(!activeProj)}>
+            All projects <span className="text-text-faint">{options.length}</span>
+          </button>
+          {projects.map((p) => (
+            <button key={p} onClick={() => pickProject(p)} aria-pressed={activeProj === p} className={chip(activeProj === p)}>
+              {p} <span className="text-text-faint">{options.filter((w) => projectOf(w) === p).length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <div role="listbox" className="min-h-0 overflow-y-auto px-1.5 pb-1.5 pt-1">
+        {groups.map((g) => (
+          <div key={g.name}>
+            <div className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-text-faint">{g.name}</div>
+            {g.items.map((o) => {
+              const at = visible.indexOf(o.id);
+              return (
+                <button
+                  key={o.id}
+                  role="option"
+                  aria-selected={at === current}
+                  onClick={() => onPick(o.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-md px-2 py-[7px] text-left hover:bg-bg-hover ${at === current ? "bg-bg-hover" : ""}`}
+                >
+                  <span className={`h-2 w-2 flex-shrink-0 rounded-full ${statusDot(o.runtimeStatus)}`} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-px">
+                    <span className="truncate text-sm font-medium">{o.taskTitle || o.name}</span>
+                    <span className="truncate text-[11px] text-text-faint">
+                      {STATUS_LABEL[o.runtimeStatus]} · <span className="font-mono">{o.branch}</span>
+                    </span>
+                  </span>
+                  {at !== -1 && <span className="flex-shrink-0 text-[11px] text-text-faint">{at === current ? "shown here" : `in window ${at + 1}`}</span>}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+        {options.length === 0 && <p className="px-2 py-3 text-sm text-text-muted">No active workspaces — start one from a task.</p>}
+        {options.length > 0 && matches.length === 0 && <p className="px-2 py-3 text-sm text-text-muted">Nothing matches.</p>}
+      </div>
     </div>
   );
 }

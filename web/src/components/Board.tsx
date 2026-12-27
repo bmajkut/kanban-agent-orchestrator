@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import type { Project, Stage, Task, Priority, Workspace, RuntimeStatus } from "../types.ts";
-import { ErrorBanner, Field, Modal, ModalActions, PRIORITIES, PlusIcon, STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot } from "../ui.tsx";
+import { ErrorBanner, Field, Modal, ModalActions, PRIORITIES, STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot } from "../ui.tsx";
 
 // Most attention-worthy runtime status among a task's active workspaces (for the card chip).
 const STATUS_RANK: RuntimeStatus[] = ["waiting-for-input", "running", "idle", "exited"];
@@ -19,7 +19,6 @@ export function Board({
   newTaskRequested,
   onNewTaskHandled,
   refreshKey,
-  activeTaskId,
   onOpenTask,
 }: {
   project: Project;
@@ -28,7 +27,6 @@ export function Board({
   newTaskRequested: boolean; // set by the top bar's "+ New task"
   onNewTaskHandled: () => void;
   refreshKey: number; // bumped when a task changes elsewhere (task panel)
-  activeTaskId?: string | null;
   onOpenTask: (taskId: string) => void;
 }) {
   const [stages, setStages] = useState<Stage[]>([]);
@@ -91,14 +89,6 @@ export function Board({
               <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
                 <span className="text-sm font-semibold text-text">{stage.name}</span>
                 <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-muted">{colTasks.length}</span>
-                <button
-                  onClick={() => setNewTaskStage(stage.id)}
-                  aria-label={`Add task to ${stage.name}`}
-                  title="Add task"
-                  className="ml-auto rounded-md p-1 text-text-muted transition-colors hover:bg-bg-hover hover:text-text"
-                >
-                  <PlusIcon size={15} />
-                </button>
               </div>
               <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-2 pt-1">
                 {colTasks.map((t) => {
@@ -110,9 +100,7 @@ export function Board({
                       draggable
                       onDragStart={() => setDragTask(t.id)}
                       onClick={() => onOpenTask(t.id)}
-                      className={`block w-full rounded-[10px] border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover ${
-                        activeTaskId === t.id ? "border-accent" : "border-border"
-                      }`}
+                      className="block w-full rounded-[10px] border border-border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover"
                     >
                       <div className="text-base leading-5 font-medium text-text">{t.title}</div>
                       {t.description && <div className="mt-1 line-clamp-2 text-xs text-text-muted">{t.description}</div>}
