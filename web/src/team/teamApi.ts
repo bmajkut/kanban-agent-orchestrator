@@ -48,6 +48,7 @@ export interface Step {
 export interface JobActivity extends Omit<Job, "subject" | "taskId" | "workspaceId"> {
   agentName: string;
   plan: string | null;
+  question: string | null;
   steps: Step[];
 }
 export interface Automation {
@@ -148,6 +149,7 @@ export const teamApi = {
   accept: (id: string, hint: string) => req<Task>("POST", `/issues/${id}/accept`, { hint }),
   reviewPr: (p: string, n: number) => req<Task>("POST", `/projects/${p}/prs/${n}/review`),
   decide: (taskId: string, action: "resume" | "finish", comment = "") => req<Task>("POST", `/tasks/${taskId}/decision`, { action, comment }),
+  ask: (wsId: string, question: string) => req("POST", `/workspaces/${wsId}/ask`, { question }),
   takeOver: (wsId: string) => req("POST", `/workspaces/${wsId}/takeover`),
 };
 

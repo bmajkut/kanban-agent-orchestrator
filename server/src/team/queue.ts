@@ -4,10 +4,10 @@ import { db } from "../db/index.ts";
 import { agentJobs, type AgentJob } from "../db/schema.ts";
 import { killRun } from "../agent/headlessRunner.ts";
 
-export type JobKind = "triage" | "develop" | "rework" | "review" | "release" | "test" | "custom";
+export type JobKind = "triage" | "develop" | "rework" | "review" | "release" | "test" | "custom" | "ask";
 export const ACTIVE = ["queued", "running", "publishing"];
 
-export function enqueue(j: { projectId: string; agentId: string; kind: JobKind; key: string; taskId?: string | null; issueId?: string | null; payload?: Record<string, any> }): boolean {
+export function enqueue(j: { projectId: string; agentId: string; kind: JobKind; key: string; taskId?: string | null; issueId?: string | null; workspaceId?: string | null; payload?: Record<string, any> }): boolean {
   return (
     db
       .insert(agentJobs)
@@ -20,6 +20,7 @@ export function enqueue(j: { projectId: string; agentId: string; kind: JobKind; 
         status: "queued",
         taskId: j.taskId ?? null,
         issueId: j.issueId ?? null,
+        workspaceId: j.workspaceId ?? null,
         payload: j.payload ?? {},
         createdAt: Date.now(),
       })

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { agentJobs, agents, githubIssues, projectAutomation, tasks, workspaces, type Agent, type AgentJob, type Automation, type Project, type Task, type Workspace } from "../db/schema.ts";
 import { YOLO, WORKTREES_SUBDIR } from "../config.ts";
@@ -12,7 +12,7 @@ import { killAllNow, killOrphan, projectEnv, runHeadless } from "../agent/headle
 import { isLocked } from "../agent/sessionLocks.ts";
 import { createAgentWorkspace, getWs, releaseAgentBranch, resumeWorkspace } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
-import { buildPrompt, external, lastDue, schemaFor } from "./roles.ts";
+import { askPrompt, askSchema, buildPrompt, external, lastDue, schemaFor } from "./roles.ts";
 import { cancelJobs, enqueue, patchJob } from "./queue.ts";
 import { appendLog, customAgents, getAgent, getApp, getAutomation, getJob, getProject, getTask, hasStaging, isPaused, maxConcurrency, patchData, patchTask, setApp, setState } from "./store.ts";
 import * as cycle from "./cycle.ts";
@@ -32,6 +32,7 @@ interface Prepared {
   cwd: string;
   prompt: string;
   workspace?: Workspace;
+  fullPrompt?: boolean; // the prompt is complete, without the agent's instruction and rules
 }
 interface Ctx {
   job: AgentJob;
@@ -56,8 +57,7 @@ const PRIO: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 export function pickJobs(now = Date.now()): AgentJob[] {
   if (isPaused()) return [];
   if (Number(getApp("usage_paused_until") ?? 0) > now) return [];
-  let free = maxConcurrency() - db.select().from(agentJobs).where(eq(agentJobs.status, "running")).all().length;
-  if (free <= 0) return [];
+  let free = maxConcurrency() - db.select().from(agentJobs).where(and(eq(agentJobs.status, "running"), ne(agentJobs.kind, "ask"))).all().length;
   const queued = db.select().from(agentJobs).where(eq(agentJobs.status, "queued")).all().filter((j) => j.notBefore <= now && !inflight.has(j.id));
   const rank = (j: AgentJob) => (j.kind === "develop" ? 10 + (PRIO[(j.taskId && getTask(j.taskId)?.priority) || "medium"] ?? 2) : 0);
   queued.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt);
@@ -65,8 +65,16 @@ export function pickJobs(now = Date.now()): AgentJob[] {
   const out: AgentJob[] = [];
   const starting = new Map<string, number>();
   const busyWs = new Set<string>();
+  // The owner waits for an answer, so questions don't wait for a free slot, only for the agent in the same workspace.
+  for (const j of queued.filter((x) => x.kind === "ask")) {
+    const id = j.workspaceId!;
+    if (isLocked(id) || agentRunner.isAlive(id) || busyWs.has(id)) continue;
+    busyWs.add(id);
+    out.push(j);
+  }
   for (const j of queued) {
     if (free <= 0) break;
+    if (j.kind === "ask") continue;
     const auto = getAutomation(j.projectId);
     const agent = getAgent(j.agentId);
     if (!auto?.enabled || !agent || agent.deletedAt || blockedReason(agent, auto)) continue;
@@ -174,6 +182,13 @@ ${feedback ? `\n## Take into account\n${external("feedback", feedback)}` : ""}`,
     case "review":
       return prepareReview(c);
 
+    case "ask": {
+      const task = getTask(job.taskId!)!;
+      const ws = await workspaceForQuestion(project, task, getWs(job.workspaceId!));
+      const state = `${task.autoState}${task.prNumber ? `, PR #${task.prNumber}${task.mergedAt ? " merged" : ""}` : ""}${task.waitReason ? ` (${task.waitReason})` : ""}`;
+      return { cwd: ws.worktreePath!, workspace: ws, fullPrompt: true, prompt: askPrompt(agent, job.payload.question, state, ws.agentSessionId ? "" : issueText(task.title, task.description)) };
+    }
+
     case "release": {
       const task = getTask(job.taskId!)!;
       const { sha } = task.autoData as { sha: string };
@@ -247,6 +262,36 @@ ${external("issues", openIssuesList(project.id))}`,
   }
 }
 
+// Finished work has its worktree removed, and its local branch may be gone after the merge.
+async function workspaceForQuestion(project: Project, task: Task, ws: Workspace): Promise<Workspace> {
+  if (ws.status !== "archived") return ws;
+  const repo = project.repoPath;
+  if (!ws.branchSha && !(await gitSvc.branchExists(repo, ws.branch))) {
+    const sha = await gitSvc.revParse(repo, task.prSha ?? "none").catch(() => gitSvc.revParse(repo, originRef(project)));
+    db.update(workspaces).set({ branchSha: sha }).where(eq(workspaces.id, ws.id)).run();
+  }
+  return resumeWorkspace(ws.id);
+}
+// After the answer the workspace goes back to the archive, unless the task is still in progress.
+async function closeQuestion(job: AgentJob): Promise<void> {
+  if (getJob(job.id)?.status === "queued" || !job.taskId) return;
+  const st = getTask(job.taskId)?.autoState;
+  await cycle.tidyWorkspaces(job.taskId, st === "closed" || st === "merged", job.workspaceId!);
+}
+
+export function ask(workspaceId: string, text: string): void {
+  const question = text.trim();
+  const w = getWs(workspaceId);
+  const t = getTask(w.taskId);
+  if (!w.agentId || !t || !getAgent(w.agentId)) throw new Error("this is not an agent workspace");
+  if (w.takenOver) throw new Error("you have taken this session over — ask in its terminal");
+  if (!question) throw new Error("write a question");
+  if (question.length > 10_000) throw new Error("the question is too long");
+  if (isPaused()) throw new Error("all agents are stopped — resume them in the Team view first");
+  const id = randomUUID();
+  enqueue({ projectId: t.projectId, agentId: w.agentId, kind: "ask", taskId: t.id, key: `ask:${id}`, workspaceId, payload: { question } });
+}
+
 async function prepareReview(c: Ctx): Promise<Prepared> {
   const { job, agent, project } = c;
   const repo = project.repoPath;
@@ -301,13 +346,13 @@ async function execute(jobId: string): Promise<void> {
       runId: jobId,
       workspaceId: wsId,
       cwd: p.cwd,
-      prompt: (job.attempts > 1 && existing ? "The previous attempt was interrupted. Check the state of the work and finish it.\n\n" : "") + buildPrompt(c.agent, p.prompt),
-      schema: schemaFor(c.agent),
+      prompt: (job.attempts > 1 && existing && job.kind !== "ask" ? "The previous attempt was interrupted. Check the state of the work and finish it.\n\n" : "") + (p.fullPrompt ? p.prompt : buildPrompt(c.agent, p.prompt)),
+      schema: job.kind === "ask" ? askSchema : schemaFor(c.agent),
       sessionId,
       resume: !!existing,
       model: c.agent.model,
-      permissions: c.agent.permissions as "read" | "full",
-      timeoutMs: c.agent.timeoutMin * 60_000,
+      permissions: job.kind === "ask" ? "read" : (c.agent.permissions as "read" | "full"),
+      timeoutMs: (job.kind === "ask" ? 10 : c.agent.timeoutMin) * 60_000,
       onText: (t) => {
         if (!shuttingDown && getJob(jobId)) appendLog(jobId, wsId, t);
       },
@@ -339,6 +384,7 @@ async function execute(jobId: string): Promise<void> {
     if (!shuttingDown) await gitSvc.worktreeRemove(c.project.repoPath, tmpPath(c.project, jobId)).catch(() => {});
   }
   if (getJob(jobId)?.status === "publishing") await publish(jobId);
+  if (job.kind === "ask" && !shuttingDown) await closeQuestion(job);
 }
 
 function pauseForUsage(resetsAt?: number) {
@@ -355,7 +401,7 @@ function onFailure(job: AgentJob, error: string, final = false): void {
   }
   patchJob(job.id, { status: "failed", error, pid: null, finishedAt: Date.now() });
   if (job.issueId) return void cycle.patchIssue(job.issueId, { triageStatus: "error", triageReason: `Triage failed: ${error}` });
-  if (!job.taskId) return;
+  if (!job.taskId || job.kind === "ask") return; // a failed question does not touch the task
   const t = getTask(job.taskId);
   if (!t) return;
   if (job.payload.sha && job.payload.pr) return void cycle.evaluateReviews(t.id).catch((e) => console.error("[team]", e));
@@ -384,7 +430,7 @@ async function publish(jobId: string): Promise<void> {
 }
 
 async function afterPublish(job: AgentJob): Promise<void> {
-  if (job.status !== "succeeded" || !job.taskId) return;
+  if (job.status !== "succeeded" || !job.taskId || job.kind === "ask") return;
   if (job.workspaceId) await cycle.tidyWorkspaces(job.taskId, false, job.workspaceId);
   if (job.payload.sha && job.payload.pr) await cycle.evaluateReviews(job.taskId);
 }
@@ -397,6 +443,7 @@ const publishers: Record<string, (c: Ctx, r: any) => Promise<void>> = {
   release: publishRelease,
   test: publishTest,
   custom: publishCustom,
+  ask: async () => {}, // the answer stays in KAO
 };
 
 async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promise<void> {
@@ -654,7 +701,7 @@ export function runSchedules(now = Date.now()): void {
     for (const ag of customAgents(a.projectId, "schedule")) {
       const due = lastDue(ag.schedule ?? "", now);
       if (due === null || due <= (ag.scheduleCursor ?? ag.createdAt)) continue;
-      const busy = db.select().from(agentJobs).where(and(eq(agentJobs.agentId, ag.id), inArray(agentJobs.status, ["queued", "running", "publishing"]))).get();
+      const busy = db.select().from(agentJobs).where(and(eq(agentJobs.agentId, ag.id), ne(agentJobs.kind, "ask"), inArray(agentJobs.status, ["queued", "running", "publishing"]))).get();
       if (!busy) enqueue({ projectId: a.projectId, agentId: ag.id, kind: "custom", key: `custom:${ag.id}:schedule:${due}` });
       patchAgentCursor(ag.id, due);
     }

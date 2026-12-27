@@ -228,5 +228,20 @@ export const external = (tag: string, content: string) => {
   return `<data-${tag}-${id}>\n${content}\n</data-${tag}-${id}>`;
 };
 
+// The owner's question about finished (or paused) work — asked in the agent's own session, without changing anything.
+export const askSchema = obj({ answer: str });
+export const askPrompt = (a: Agent, question: string, state: string, context: string) => `# Your role: ${a.name}
+
+The owner has a question about your work on this task. This is only a conversation: you have read tools and must not change anything.
+- Answer the question itself, briefly and in plain language, in the language of the question. Put the whole answer in answer.
+- Rely on what you did and on the code. If you don't know or cannot check something, say so.
+- The directory contains the code from your work; the main branch may have moved on since.
+- Current state of the task: ${state}
+${context ? `\n# What the task was about\n\n${context}\n` : ""}
+# Question
+
+${question}
+`;
+
 export const buildPrompt = (a: Agent, task: string) =>
   `# Your role: ${a.name}\n\n${a.instruction.trim()}\n\n# Fixed system rules\n\n${contractFor(a)}\n\n# Task\n\n${task.trim()}\n`;

@@ -7,7 +7,7 @@ import { YOLO } from "../config.ts";
 import * as github from "../team/github.ts";
 import { CORE, contractFor, validateCustom, type CoreRole } from "../team/roles.ts";
 import { ACTIVE, cancelJobs, enqueue, interruptRunning } from "../team/queue.ts";
-import { blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
+import { ask, blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
 import { createLabels, issueLabel, parseLabel, prLabel, wantsIssue, wantsPr } from "../team/labels.ts";
 import { ignoredPr, leaveIssues, syncProject } from "../team/monitor.ts";
 import * as cycle from "../team/cycle.ts";
@@ -345,6 +345,10 @@ teamApi.post("/tasks/:id/decision", h(async (c, b) => {
   await decide(id(c), b.action, String(b.comment ?? ""));
   kick();
   return getTask(id(c));
+}));
+teamApi.post("/workspaces/:id/ask", h((c, b) => {
+  ask(id(c), String(b.question ?? ""));
+  kick();
 }));
 teamApi.post("/workspaces/:id/takeover", h((c) => takeOver(id(c))));
 

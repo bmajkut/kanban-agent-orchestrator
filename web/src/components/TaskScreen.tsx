@@ -78,7 +78,7 @@ export function TaskScreen({
   // No workspace chosen yet (/tasks/:id) → open the primary / first active one.
   useEffect(() => {
     if (workspaceId || !workspaces.length) return;
-    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces[0];
+    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces.find((x) => x.isPrimary) ?? workspaces[0];
     onSelectWorkspace(w.id, { replace: true });
   }, [workspaceId, workspaces.length]);
 
@@ -226,7 +226,7 @@ export function TaskScreen({
                 Workspace archived (worktree removed from disk). Open its <b>⋮</b> menu and click <b>Resume</b> to recreate the worktree and session.
               </div>
             ) : tab === "terminal" ? (
-              selPreview ? <Activity key={sel.id} workspaceId={sel.id} /> : <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
+              selPreview ? <Activity key={sel.id} workspaceId={sel.id} ask /> : <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
             ) : (
               <DiffView key={sel.id} workspaceId={sel.id} />
             )

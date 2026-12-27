@@ -83,6 +83,7 @@ export function activity(job: AgentJob) {
     createdAt: job.createdAt, startedAt: job.startedAt, finishedAt: job.finishedAt,
     agentName: getAgent(job.agentId)?.name ?? "Agent",
     plan: job.kind === "develop" ? ((issue?.triageResult?.plan as string | undefined) ?? null) : null,
+    question: job.kind === "ask" ? (job.payload.question as string) : null,
     steps: steps.map(({ detail, output, jobId: _, toolId: __, ...s }) => ({ ...s, more: !!(detail || output) })),
   };
 }

@@ -52,3 +52,18 @@ System SHALL pozwalać przejąć trwającą lub zakończoną sesję agenta dzia�
 
 - **WHEN** użytkownik wybiera „Przejmij”
 - **THEN** akcja zostaje zatrzymana, task oznaczony „czeka na mnie”, a terminal wznawia tę samą sesję
+
+### Requirement: Pytania o wykonaną pracę
+System SHALL pozwalać zadać agentowi pytanie o jego pracę z poziomu taska, także po zakończeniu taska i przy wyłączonej automatyzacji. Agent MUST odpowiadać w swojej wcześniejszej rozmowie i tylko z prawem odczytu. Pytanie MUST NOT zmieniać taska, kodu ani niczego na GitHubie.
+
+#### Scenario: Pytanie po zakończeniu
+- **WHEN** użytkownik pyta o zakończony task, którego workspace jest zarchiwizowany
+- **THEN** odpowiedź pojawia się pod przebiegiem pracy, a workspace wraca potem do archiwum
+
+#### Scenario: Agent pracuje
+- **WHEN** pytanie dotyczy workspace’u, w którym agent właśnie pracuje
+- **THEN** odpowiedź pojawia się po zakończeniu tej akcji, a inne pracujące agenty jej nie opóźniają
+
+#### Scenario: Nieudana odpowiedź
+- **WHEN** agentowi nie uda się odpowiedzieć
+- **THEN** błąd jest widoczny przy pytaniu, a stan taska się nie zmienia

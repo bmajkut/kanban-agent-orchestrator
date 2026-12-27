@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ErrorBanner } from "../ui.tsx";
+import { Btn, ErrorBanner, Tooltip } from "../ui.tsx";
 import { Terminal } from "../components/Terminal.tsx";
 import { JOB_LABEL, teamApi, type JobActivity, type Step } from "./teamApi.ts";
 
-const KIND_LABEL: Record<string, string> = { triage: "assesses the issue", develop: "implements the task", rework: "applies review feedback", review: "reviews the PR", release: "prepares the release", test: "tests on staging", custom: "does its job" };
+const KIND_LABEL: Record<string, string> = { triage: "assesses the issue", develop: "implements the task", rework: "applies review feedback", review: "reviews the PR", release: "prepares the release", test: "tests on staging", custom: "does its job", ask: "answers your question" };
 const isLive = (j: { status: string }) => j.status === "running" || j.status === "publishing";
 
 // Readable course of an agent's work: its own words as headings, tool calls folded underneath.
-export function Activity({ workspaceId, jobId }: { workspaceId?: string; jobId?: string }) {
+// `ask` adds a field for questions about this work, also long after it is finished.
+export function Activity({ workspaceId, jobId, ask }: { workspaceId?: string; jobId?: string; ask?: boolean }) {
+  const [asked, setAsked] = useState(0);
   const [jobs, setJobs] = useState<JobActivity[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, setNow] = useState(0);
@@ -21,7 +23,7 @@ export function Activity({ workspaceId, jobId }: { workspaceId?: string; jobId?:
       try {
         const list = await (jobId ? teamApi.jobActivity(jobId) : teamApi.workspaceActivity(workspaceId!));
         if (stopped) return;
-        live = list.some(isLive);
+        live = list.some((j) => isLive(j) || (j.kind === "ask" && j.status === "queued"));
         setJobs(list);
         setError(null);
       } catch (e: any) {
@@ -36,17 +38,17 @@ export function Activity({ workspaceId, jobId }: { workspaceId?: string; jobId?:
       clearTimeout(timer);
       clearInterval(clock);
     };
-  }, [workspaceId, jobId]);
+  }, [workspaceId, jobId, asked]);
 
   // Stay at the newest step unless the user scrolled up.
-  const count = jobs?.reduce((n, j) => n + j.steps.length + (j.result ? 1 : 0), 0) ?? 0;
+  const count = jobs?.reduce((n, j) => n + 1 + j.steps.length + (j.result ? 1 : 0), 0) ?? 0;
   useEffect(() => {
     if (follow.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [count]);
 
   // Actions from before steps were recorded only have the raw log.
-  if (jobs?.length && jobs.every((j) => !j.steps.length && j.startedAt)) return <Terminal workspaceId={workspaceId} jobId={jobId} />;
-  return (
+  const rawLog = !!jobs?.length && jobs.every((j) => !j.steps.length && j.startedAt);
+  const course = rawLog ? <Terminal workspaceId={workspaceId} jobId={jobId} /> : (
     <div
       ref={box}
       onScroll={(e) => {
@@ -63,11 +65,65 @@ export function Activity({ workspaceId, jobId }: { workspaceId?: string; jobId?:
       </div>
     </div>
   );
+  if (!ask || !workspaceId || !jobs?.length) return course;
+  return (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1">{course}</div>
+      <AskBar workspaceId={workspaceId} agentName={jobs[0].agentName} onAsked={() => { follow.current = true; setAsked((n) => n + 1); }} />
+    </div>
+  );
+}
+
+function AskBar({ workspaceId, agentName, onAsked }: { workspaceId: string; agentName: string; onAsked: () => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await teamApi.ask(workspaceId, text);
+      setText("");
+      onAsked();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex-shrink-0 border-t border-border bg-bg-elevated px-4 py-2.5 sm:px-6">
+      <div className="mx-auto max-w-4xl">
+        {error && <ErrorBanner>{error}</ErrorBanner>}
+        <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="flex items-end gap-2">
+          <textarea
+            aria-label={`Ask ${agentName} about this work`}
+            value={text}
+            rows={Math.min(5, text.split("\n").length)}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            placeholder={`Ask ${agentName} about this work…`}
+            className="input !mt-0 min-w-0 flex-1 resize-none !py-1.5"
+          />
+          <Tooltip text="The agent remembers this work and answers here. It only reads: the code, the PR and the task stay as they are."><Btn kind="primary" type="submit" disabled={busy || !text.trim()}>Ask</Btn></Tooltip>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 function JobView({ j }: { j: JobActivity }) {
   const live = isLive(j);
-  const groups = group(j.steps);
+  // An answer usually comes twice: as the agent's last words and as the result. Show the fuller one, once.
+  const words = j.question && j.result ? j.steps.filter((s) => s.kind === "text").at(-1) : undefined;
+  const answer = [words?.title ?? "", String(j.result?.answer ?? "")].sort((a, b) => b.length - a.length)[0];
+  const groups = group(j.steps.filter((s) => s !== words));
   return (
     <section aria-label={`${j.agentName}: ${KIND_LABEL[j.kind] ?? j.kind}`}>
       <header className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
@@ -79,6 +135,7 @@ function JobView({ j }: { j: JobActivity }) {
           {j.startedAt && ` · ${duration(j.startedAt, j.finishedAt)}`}
         </span>
       </header>
+      {j.question && <p className="mt-3 whitespace-pre-wrap rounded-lg bg-accent/15 px-3 py-2 leading-relaxed">{j.question}</p>}
       {j.plan && (
         <details className="mt-3 rounded-lg border border-border bg-bg-elevated px-3 py-2">
           <summary className="cursor-pointer text-text-muted hover:text-text">Plan from Triage</summary>
@@ -88,10 +145,11 @@ function JobView({ j }: { j: JobActivity }) {
       <div className="mt-3 space-y-3">
         {groups.map((g, i) => <GroupView key={g.key} g={g} live={live && i === groups.length - 1} />)}
         {live && !groups.length && <p className="text-text-muted">Starting…</p>}
-        {j.status === "publishing" && <p className="text-text-muted">Publishing the result on GitHub…</p>}
+        {j.kind === "ask" && j.status === "queued" && !j.error && <p className="text-text-muted">Waiting to start. If the agent is busy here, it answers when it is done.</p>}
+        {j.status === "publishing" && j.kind !== "ask" && <p className="text-text-muted">Publishing the result on GitHub…</p>}
       </div>
       {j.error && !live && <div className="mt-3"><ErrorBanner>{j.error}</ErrorBanner></div>}
-      {j.result && <Result r={j.result} />}
+      {j.result && (j.question ? <p className="mt-3 whitespace-pre-wrap leading-relaxed"><Rich>{answer}</Rich></p> : <Result r={j.result} />)}
     </section>
   );
 }
