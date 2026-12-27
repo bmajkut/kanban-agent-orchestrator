@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api.ts";
 import type { Priority } from "../types.ts";
 import { useTask } from "../useTask.ts";
+import { Activity } from "../team/Activity.tsx";
 import { TaskCycle } from "../team/Decision.tsx";
 import { TakeOver } from "../team/TakeOver.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -77,7 +78,7 @@ export function TaskScreen({
   // No workspace chosen yet (/tasks/:id) → open the primary / first active one.
   useEffect(() => {
     if (workspaceId || !workspaces.length) return;
-    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces[0];
+    const w = workspaces.find((x) => x.isPrimary && x.status === "active") ?? workspaces.find((x) => x.status === "active") ?? workspaces.find((x) => x.isPrimary) ?? workspaces[0];
     onSelectWorkspace(w.id, { replace: true });
   }, [workspaceId, workspaces.length]);
 
@@ -179,7 +180,7 @@ export function TaskScreen({
             <TakeOver workspace={sel} onDone={reloadWorkspaces} />
             <div className="flex flex-shrink-0 rounded-md border border-border p-px">
               <SegButton active={tab === "terminal"} onClick={() => onTab("terminal")}>
-                Terminal
+                {selPreview ? "Activity" : "Terminal"}
               </SegButton>
               <SegButton active={tab === "diff"} onClick={() => onTab("diff")}>
                 Diff
@@ -225,7 +226,7 @@ export function TaskScreen({
                 Workspace archived (worktree removed from disk). Open its <b>⋮</b> menu and click <b>Resume</b> to recreate the worktree and session.
               </div>
             ) : tab === "terminal" ? (
-              <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
+              selPreview ? <Activity key={sel.id} workspaceId={sel.id} ask /> : <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
             ) : (
               <DiffView key={sel.id} workspaceId={sel.id} />
             )

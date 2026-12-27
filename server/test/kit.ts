@@ -18,12 +18,13 @@ export async function good(method: string, path: string, body?: unknown): Promis
   return r.data;
 }
 export let P = "";
-export async function setup(automation: any = {}) {
+export async function setup(automation: any = {}, enable?: any) {
   initRepo();
   P = (await good("POST", "/projects", { name: "app", repoPath: REPO, defaultBranch: "main" })).id;
   await good("POST", `/projects/${P}/team`);
-  if (Object.keys(automation).length) await good("PATCH", `/projects/${P}/automation`, automation);
-  await good("POST", `/projects/${P}/automation/enable`);
+  // Most tests are about the cycle itself, so labels are not required unless a test asks for them.
+  await good("PATCH", `/projects/${P}/automation`, { labelIssues: false, labelPrs: false, ...automation });
+  await good("POST", `/projects/${P}/automation/enable`, enable);
   await syncProject(P);
   activateForTests();
   return P;

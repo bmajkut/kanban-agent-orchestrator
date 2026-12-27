@@ -283,12 +283,16 @@ function NewTaskModal({
   };
 
   return (
-    <Modal onClose={onClose} title="New task">
+    <Modal
+      onClose={onClose}
+      title="New task"
+      footer={<ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !title.trim()} label={busy ? "Creating…" : "Create task"} />}
+    >
       {error && <ErrorBanner>{error}</ErrorBanner>}
       <Field label="Title">
         <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="input" placeholder="e.g. Add OAuth login" />
       </Field>
-      <Field label="Description">
+      <Field label="Description" tip="Sent to the agent as its first prompt when a new workspace starts.">
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
@@ -298,7 +302,7 @@ function NewTaskModal({
         />
       </Field>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Status (column)" hint="Which kanban column it starts in.">
+        <Field label="Status (column)" tip="Which kanban column it starts in.">
           <select value={stageId} onChange={(e) => setStageId(e.target.value)} className="input">
             {stages.map((s) => (
               <option key={s.id} value={s.id}>
@@ -317,10 +321,6 @@ function NewTaskModal({
           </select>
         </Field>
       </div>
-      <p className="mb-4 mt-1 text-xs text-text-faint">
-        💡 The description will be sent as the first prompt to Claude Code when a new workspace session starts.
-      </p>
-      <ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !title.trim()} label={busy ? "Creating…" : "Create task"} />
     </Modal>
   );
 }

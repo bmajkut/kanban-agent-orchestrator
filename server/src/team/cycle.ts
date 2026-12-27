@@ -5,10 +5,12 @@ import { agentJobs, githubIssues, tasks, workspaces, type AgentJob, type GithubI
 import * as gitSvc from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
 import { isLocked } from "../agent/sessionLocks.ts";
-import { archiveWorkspace } from "../services/workspaceService.ts";
+import { archiveWorkspace, releaseAgentBranch } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
+import { afterMergeAgents, reviewersOf } from "./labels.ts";
+import { phrases } from "./phrases.ts";
 import { activeJobs, cancelJobs, enqueue } from "./queue.ts";
-import { coreAgent, customAgents, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
+import { coreAgent, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
 
 // Reguły cyklu: co dzieje się z taskiem po zdarzeniach z GitHuba i wynikach agentów.
 
@@ -114,9 +116,11 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
 
 /* ---------------- Pull requesty ---------------- */
 
+// Labels of the PR and of the issue it came from.
+const labelsOf = (task: Task, pr: string[] = task.autoData?.labels ?? []) => [...pr, ...((task.issueNumber && issueByNumber(task.projectId, task.issueNumber)?.labels) || [])];
+
 export function requestReviews(task: Task, suffix = ""): void {
-  const list = [coreAgent(task.projectId, "reviewer"), ...customAgents(task.projectId, "pr_version")].filter((x) => !!x);
-  for (const ag of list) {
+  for (const ag of reviewersOf(task, labelsOf(task))) {
     enqueue({
       projectId: task.projectId,
       agentId: ag.id,
@@ -133,14 +137,20 @@ export async function evaluateReviews(taskId: string): Promise<void> {
   const task = getTask(taskId);
   if (!task || task.autoState !== "reviewing" || !task.prSha) return;
   const latest = new Map<string, AgentJob>();
+  let asked = false;
   for (const j of db.select().from(agentJobs).where(eq(agentJobs.taskId, taskId)).orderBy(asc(agentJobs.createdAt)).all()) {
-    if (j.payload.gate && j.payload.sha === task.prSha) latest.set(j.agentId, j);
+    if (j.payload.sha !== task.prSha) continue;
+    asked = true;
+    if (j.payload.gate) latest.set(j.agentId, j);
   }
   const gates = [...latest.values()].filter((j) => {
     const ag = getAgent(j.agentId);
     return ag && !ag.deletedAt && (ag.kind === "core" || (ag.enabled && ag.blocking));
   });
-  if (!gates.some((j) => j.kind === "review") || gates.some((j) => ["queued", "running", "publishing"].includes(j.status))) return;
+  const due = reviewersOf(task, labelsOf(task));
+  if (due.length && !asked) return; // reviews of this version have not been requested yet
+  if (due.some((ag) => ag.kind === "core") && !gates.some((j) => j.kind === "review")) return;
+  if (gates.some((j) => ["queued", "running", "publishing"].includes(j.status))) return;
   const failed = gates.find((j) => j.status !== "succeeded");
   if (failed) return void setState(taskId, "awaiting_human", `Review failed: ${failed.error ?? "agent error"}`);
 
@@ -154,12 +164,12 @@ export async function evaluateReviews(taskId: string): Promise<void> {
     const cwd = getProject(task.projectId)!.repoPath;
     if ((await github.viewPr(cwd, a.repo!, task.prNumber!)).draft) await github.markReady(cwd, a.repo!, task.prNumber!);
   }
-  setState(taskId, "awaiting_merge", "PR ready — waiting for your merge");
+  setState(taskId, "awaiting_merge", gates.length ? "PR ready — waiting for your merge" : "No agent has to approve this PR — merging is up to you");
 }
 
 export const isBlockingReview = (r: any) => r?.verdict === "request_changes" || (r?.findings ?? []).some((f: any) => f.severity === "blocking");
 export const formatReview = (r: any) =>
-  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${f.severity === "blocking" ? "Blocking" : "Suggestion"}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
+  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${phrases(r.summary)[f.severity === "blocking" ? "blocking" : "suggestion"]}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
 
 export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void> {
   let task = getTask(taskId)!;
@@ -175,9 +185,13 @@ export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void>
   // Tuż po push GitHub może nie mieć jeszcze zarejestrowanych checków.
   if (pr.checks === "none" && Date.now() - (task.autoData?.pushedAt ?? 0) < CHECKS_GRACE_MS) return;
   const newSha = task.prSha !== pr.sha;
+  // A label added later brings in the agents it belongs to, also for a version that is already reviewed.
+  const before = task.autoData?.labels ? reviewersOf(task, labelsOf(task)).map((x) => x.id) : null;
+  const joined = !!before && reviewersOf(task, labelsOf(task, pr.labels)).some((x) => !before.includes(x.id));
+  patchData(taskId, { labels: pr.labels });
   patchTask(taskId, { prSha: pr.sha, prChecks: pr.checks, prUrl: pr.url });
   const st = task.autoState as AutoState;
-  if (newSha && (st === "awaiting_merge" || (st === "awaiting_human" && !task.ownerAgentId))) setState(taskId, "reviewing");
+  if ((newSha || joined) && (st === "awaiting_merge" || (st === "awaiting_human" && !task.ownerAgentId))) setState(taskId, "reviewing");
   task = getTask(taskId)!;
   if (task.autoState !== "reviewing" && task.autoState !== "awaiting_merge") return;
   if (pr.conflicting) return requestChanges(taskId, `The PR conflicts with ${pr.base}. Merge origin/${pr.base} into your branch (merge, no rebase), resolve the conflicts and check that everything works.`, "conflict with the base branch");
@@ -215,7 +229,7 @@ async function onMerged(task: Task): Promise<void> {
   cancelJobs(eq(agentJobs.taskId, task.id), "PR merged");
   patchTask(task.id, { mergedAt: Date.now() });
   if (!setState(task.id, "merged")) return;
-  for (const ag of customAgents(task.projectId, "merged")) {
+  for (const ag of afterMergeAgents(task, labelsOf(task))) {
     if (ag.id === task.ownerAgentId) continue; // bez pętli po własnym PR
     enqueue({ projectId: task.projectId, agentId: ag.id, kind: "custom", key: `custom:${ag.id}:merge:${task.prNumber}`, payload: { pr: task.prNumber, title: task.title, sourceTaskId: task.id } });
   }
@@ -230,9 +244,8 @@ export async function deliver(taskId: string, version: string | null, notes = ""
   const a = getAutomation(t.projectId)!;
   if (t.issueNumber) {
     const cwd = getProject(t.projectId)!.repoPath;
-    const body = version
-      ? `Delivered in version **${version}** (PR #${t.prNumber}) and confirmed on staging.${notes ? `\n\n${notes}` : ""}`
-      : `Delivered in PR #${t.prNumber}.`;
+    const p = phrases(notes || t.description);
+    const body = version ? `${p.deliveredIn(version, t.prNumber)}${notes ? `\n\n${notes}` : ""}` : p.delivered(t.prNumber);
     await github.commentOnce(cwd, a.repo!, "issue", t.issueNumber, body, version ? "tester" : "kao", `deliver-${t.id}`, version ?? "merge");
     await github.closeIssue(cwd, a.repo!, t.issueNumber, "completed");
     markIssueClosed(t.projectId, t.issueNumber, "Delivered");
@@ -252,7 +265,9 @@ export async function tidyWorkspaces(taskId: string, includeDev: boolean, onlyId
     const dev = w.agentAction === "develop";
     if ((dev && !includeDev) || w.takenOver || agentRunner.isAlive(w.id) || isLocked(w.id)) continue;
     if (dev && (await gitSvc.isDirty(w.worktreePath).catch(() => true))) continue;
-    await archiveWorkspace(w.id).catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
+    await archiveWorkspace(w.id)
+      .then(() => releaseAgentBranch(w.id))
+      .catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
   }
 }
 

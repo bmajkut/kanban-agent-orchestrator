@@ -40,6 +40,7 @@ export interface GhIssue {
   createdAt: string;
   state: "open" | "closed";
   comments: IssueComment[];
+  labels: string[];
 }
 export type Checks = "none" | "pending" | "success" | "failure";
 export interface GhPr {
@@ -56,11 +57,13 @@ export interface GhPr {
   checks: Checks;
   failedChecks: { name: string; url: string }[];
   state: "open" | "merged" | "closed";
+  labels: string[];
 }
 
-const ISSUE_FIELDS = "number,title,body,author,url,createdAt,state,comments";
-const PR_FIELDS = "number,title,body,author,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,statusCheckRollup,state";
+const ISSUE_FIELDS = "number,title,body,author,url,createdAt,state,comments,labels";
+const PR_FIELDS = "number,title,body,author,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,statusCheckRollup,state,labels";
 
+const toLabels = (x: any): string[] => (x.labels ?? []).map((l: any) => l.name);
 const toIssue = (i: any): GhIssue => ({
   number: i.number,
   title: i.title,
@@ -70,6 +73,7 @@ const toIssue = (i: any): GhIssue => ({
   createdAt: i.createdAt,
   state: String(i.state).toLowerCase() === "open" ? "open" : "closed",
   comments: (i.comments ?? []).map((c: any) => ({ id: String(c.id), author: c.author?.login ?? "", body: c.body ?? "", createdAt: c.createdAt })),
+  labels: toLabels(i),
 });
 
 export function summarizeChecks(rollup: any[] | null | undefined): { checks: Checks; failed: { name: string; url: string }[] } {
@@ -100,6 +104,7 @@ const toPr = (p: any): GhPr => {
     checks,
     failedChecks: failed,
     state: String(p.state).toLowerCase() as GhPr["state"],
+    labels: toLabels(p),
   };
 };
 
@@ -118,6 +123,16 @@ export const listOpenPrs = async (cwd: string, repo: string): Promise<GhPr[]> =>
   (await json(cwd, ["pr", "list", "-R", repo, "--state", "open", "--limit", "100", "--json", PR_FIELDS])).map(toPr);
 export const viewPr = async (cwd: string, repo: string, n: number): Promise<GhPr> =>
   toPr(await json(cwd, ["pr", "view", String(n), "-R", repo, "--json", PR_FIELDS]));
+
+export const createLabel = (cwd: string, repo: string, label: string) =>
+  gh(cwd, ["label", "create", label, "-R", repo, "--description", "For the KAO agent team", "--color", "5E6AD2"]).catch((e) => {
+    if (!/already exists/i.test(e.message)) throw e;
+  });
+// The REST endpoint serves both issues and PRs; repeating it changes nothing.
+export async function addLabel(cwd: string, repo: string, n: number, label: string) {
+  await createLabel(cwd, repo, label).catch(() => {});
+  await gh(cwd, ["api", "-X", "POST", `repos/${repo}/issues/${n}/labels`, "-f", `labels[]=${label}`]);
+}
 
 // Publikacje sprawdzają najpierw znacznik — ponowienie po restarcie nie tworzy duplikatu.
 export async function commentOnce(cwd: string, repo: string, kind: "issue" | "pr", n: number, body: string, role: string, jobId: string, part = "") {

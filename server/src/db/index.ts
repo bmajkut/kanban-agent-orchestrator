@@ -130,6 +130,14 @@ sqlite.exec(`
     untrusted_prs TEXT, last_sync_at INTEGER, last_error TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS agent_job_steps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL REFERENCES agent_jobs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, tool_id TEXT, tool TEXT, title TEXT NOT NULL, detail TEXT, output TEXT,
+    failed INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL, finished_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_job_steps ON agent_job_steps(job_id);
+
   CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
@@ -144,7 +152,10 @@ addColumns("tasks", {
   pr_number: "INTEGER", pr_url: "TEXT", pr_sha: "TEXT", pr_checks: "TEXT", rounds: "INTEGER NOT NULL DEFAULT 0",
   owner_agent_id: "TEXT", merged_at: "INTEGER", release_task_id: "TEXT", auto_data: "TEXT",
 });
-addColumns("workspaces", { agent_id: "TEXT", agent_action: "TEXT", taken_over: "INTEGER NOT NULL DEFAULT 0" });
+addColumns("workspaces", { agent_id: "TEXT", agent_action: "TEXT", taken_over: "INTEGER NOT NULL DEFAULT 0", branch_sha: "TEXT" });
+addColumns("agents", { label: "TEXT" });
+addColumns("github_issues", { labels: "TEXT" });
+addColumns("project_automation", { label: "TEXT NOT NULL DEFAULT 'kao'", label_issues: "INTEGER NOT NULL DEFAULT 1", label_prs: "INTEGER NOT NULL DEFAULT 1" });
 
 export const db = drizzle(sqlite, { schema });
 export { schema };

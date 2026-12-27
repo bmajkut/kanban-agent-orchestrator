@@ -19,6 +19,17 @@ System SHALL uruchamiać akcje zespołu jako sesje bez terminala, które zaczyna
 - **WHEN** użytkownik otwiera workspace trwającej akcji
 - **THEN** widzi czytelny przebieg na żywo, tylko do odczytu
 
+#### Scenario: Czytelny przebieg
+
+- **WHEN** agent wykonuje akcję
+- **THEN** przebieg pokazuje jego zdania o kolejnych etapach, a polecenia z ich wynikami są zwinięte pod etapem, którego dotyczą
+- **AND** wynik akcji jest pokazany jako zwykłe podsumowanie
+
+#### Scenario: Środowisko projektu
+
+- **WHEN** KAO działa z własnymi ustawieniami, np. `NODE_ENV=production` lub `PORT`
+- **THEN** sesja agenta i polecenie wdrożenia na staging ich nie dziedziczą
+
 ### Requirement: Jedna sesja na workspace
 
 System SHALL dopuszczać najwyżej jedną sesję, terminalową lub nieinteraktywną, w danym workspace.
@@ -41,3 +52,18 @@ System SHALL pozwalać przejąć trwającą lub zakończoną sesję agenta dzia�
 
 - **WHEN** użytkownik wybiera „Przejmij”
 - **THEN** akcja zostaje zatrzymana, task oznaczony „czeka na mnie”, a terminal wznawia tę samą sesję
+
+### Requirement: Pytania o wykonaną pracę
+System SHALL pozwalać zadać agentowi pytanie o jego pracę z poziomu taska, także po zakończeniu taska i przy wyłączonej automatyzacji. Agent MUST odpowiadać w swojej wcześniejszej rozmowie i tylko z prawem odczytu. Pytanie MUST NOT zmieniać taska, kodu ani niczego na GitHubie.
+
+#### Scenario: Pytanie po zakończeniu
+- **WHEN** użytkownik pyta o zakończony task, którego workspace jest zarchiwizowany
+- **THEN** odpowiedź pojawia się pod przebiegiem pracy, a workspace wraca potem do archiwum
+
+#### Scenario: Agent pracuje
+- **WHEN** pytanie dotyczy workspace’u, w którym agent właśnie pracuje
+- **THEN** odpowiedź pojawia się po zakończeniu tej akcji, a inne pracujące agenty jej nie opóźniają
+
+#### Scenario: Nieudana odpowiedź
+- **WHEN** agentowi nie uda się odpowiedzieć
+- **THEN** błąd jest widoczny przy pytaniu, a stan taska się nie zmienia

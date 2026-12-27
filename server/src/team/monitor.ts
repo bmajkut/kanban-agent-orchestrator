@@ -5,6 +5,7 @@ import { agentJobs, githubIssues, projectAutomation, tasks } from "../db/schema.
 import * as github from "./github.ts";
 import { cancelJobs } from "./queue.ts";
 import * as cycle from "./cycle.ts";
+import { wantsIssue, wantsPr } from "./labels.ts";
 import { getApp, getAutomation, getProject, getTask, setState } from "./store.ts";
 
 const POLL_MS = 120_000;
@@ -46,27 +47,45 @@ async function doSync(projectId: string): Promise<void> {
   await cycle.maybeRelease(projectId);
 }
 
+const lastTrusted = (projectId: string, i: github.GhIssue) =>
+  i.comments.filter((c) => cycle.isTrusted(projectId, c.author) && !github.isFromKao(c.body)).at(-1)?.id ?? null;
+
+function addIssueRow(projectId: string, i: github.GhIssue) {
+  const id = nanoid();
+  db.insert(githubIssues)
+    .values({ id, projectId, number: i.number, title: i.title, body: i.body, author: i.author, url: i.url, state: "open", trusted: cycle.isTrusted(projectId, i.author), comments: i.comments, labels: i.labels, lastUserCommentId: lastTrusted(projectId, i), createdAt: i.createdAt })
+    .run();
+  return cycle.getIssue(id)!;
+}
+
+// Issues the user chose to leave alone when turning automation on: seen, so only a later label or comment starts the team.
+export function leaveIssues(projectId: string, issues: github.GhIssue[]): void {
+  for (const i of issues) {
+    const row = cycle.issueByNumber(projectId, i.number);
+    if (!row) addIssueRow(projectId, i);
+    else if (row.triageStatus === "none") cycle.patchIssue(row.id, { labels: i.labels, lastUserCommentId: lastTrusted(projectId, i) });
+  }
+}
+
 async function syncIssues(projectId: string, cwd: string, repo: string, since: string): Promise<void> {
   const open = await github.listOpenIssues(cwd, repo);
   for (const i of open.sort((x, y) => x.number - y.number)) {
     const trusted = cycle.isTrusted(projectId, i.author);
-    const last = i.comments.filter((c) => cycle.isTrusted(projectId, c.author) && !github.isFromKao(c.body)).at(-1)?.id ?? null;
+    const last = lastTrusted(projectId, i);
     const row = cycle.issueByNumber(projectId, i.number);
     if (!row) {
-      const id = nanoid();
-      db.insert(githubIssues)
-        .values({ id, projectId, number: i.number, title: i.title, body: i.body, author: i.author, url: i.url, state: "open", trusted, comments: i.comments, lastUserCommentId: last, createdAt: i.createdAt })
-        .run();
-      if (trusted && Date.parse(i.createdAt) >= Date.parse(since)) cycle.requestTriage(cycle.getIssue(id)!, "new");
+      const added = addIssueRow(projectId, i);
+      if (trusted && wantsIssue(projectId, added) && Date.parse(i.createdAt) >= Date.parse(since)) cycle.requestTriage(added, "new");
       continue;
     }
     const reopened = row.state === "closed";
     const commented = last !== null && last !== row.lastUserCommentId;
-    cycle.patchIssue(row.id, { title: i.title, body: i.body, comments: i.comments, trusted, state: "open", lastUserCommentId: last });
+    cycle.patchIssue(row.id, { title: i.title, body: i.body, comments: i.comments, labels: i.labels, trusted, state: "open", lastUserCommentId: last });
     const cur = cycle.getIssue(row.id)!;
-    if (!trusted || cycle.activeTaskOf(cur)) continue;
+    if (!trusted || !wantsIssue(projectId, cur) || cycle.activeTaskOf(cur)) continue;
     if (reopened) cycle.requestTriage(cur, `reopen:${Date.now()}`);
     else if (commented) cycle.requestTriage(cur, `c:${last}`);
+    else if (!wantsIssue(projectId, row)) cycle.requestTriage(cur, `label:${Date.now()}`); // the label has just been added
   }
   // Znikły z listy otwartych: sprawdź pojedynczo (lista ma limit).
   const seen = new Set(open.map((i) => i.number));
@@ -87,7 +106,7 @@ export const ignoredPr = (projectId: string, n: number) => `ignored_pr:${project
 
 async function syncPrs(projectId: string, cwd: string, repo: string): Promise<void> {
   const open = await github.listOpenPrs(cwd, repo);
-  const foreign: { number: number; title: string; author: string; url: string }[] = [];
+  const foreign: NonNullable<typeof projectAutomation.$inferSelect.untrustedPrs> = [];
   const base = getProject(projectId)!.defaultBranch;
   const tracked = db
     .select()
@@ -96,13 +115,14 @@ async function syncPrs(projectId: string, cwd: string, repo: string): Promise<vo
     .all();
   for (const pr of open) {
     if (tracked.some((t) => t.prNumber === pr.number)) continue;
-    if (github.isFromKao(pr.body) || pr.base !== base || getApp(ignoredPr(projectId, pr.number))) continue; // PR agenta obsłuży jego publikacja
+    if (github.isFromKao(pr.body) || pr.base !== base) continue; // PR agenta obsłuży jego publikacja
     if (db.select().from(tasks).where(and(eq(tasks.projectId, projectId), eq(tasks.prNumber, pr.number))).get()) continue;
-    if (!cycle.isTrusted(projectId, pr.author)) {
-      foreign.push({ number: pr.number, title: pr.title, author: pr.author, url: pr.url });
+    const reason = !cycle.isTrusted(projectId, pr.author) ? "author" : getApp(ignoredPr(projectId, pr.number)) ? "skipped" : !wantsPr(projectId, pr.labels) ? "label" : null;
+    if (pr.draft && (!reason || reason === "label")) continue; // szkic użytkownika — jeszcze nie do review
+    if (reason) {
+      foreign.push({ number: pr.number, title: pr.title, author: pr.author, url: pr.url, reason });
       continue;
     }
-    if (pr.draft) continue; // szkic użytkownika — jeszcze nie do review
     const t = cycle.trackPr(projectId, pr);
     await cycle.onPrUpdate(t.id, pr);
   }

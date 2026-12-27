@@ -2,21 +2,23 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { agentJobs, agents, githubIssues, projectAutomation, tasks, workspaces, type Agent, type AgentJob, type Automation, type Project, type Task, type Workspace } from "../db/schema.ts";
 import { YOLO, WORKTREES_SUBDIR } from "../config.ts";
 import * as gitSvc from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
-import { killAllNow, killOrphan, runHeadless } from "../agent/headlessRunner.ts";
+import { killAllNow, killOrphan, projectEnv, runHeadless } from "../agent/headlessRunner.ts";
 import { isLocked } from "../agent/sessionLocks.ts";
-import { createAgentWorkspace, getWs, resumeWorkspace } from "../services/workspaceService.ts";
+import { createAgentWorkspace, getWs, releaseAgentBranch, resumeWorkspace } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
-import { buildPrompt, external, lastDue, schemaFor } from "./roles.ts";
+import { askPrompt, askSchema, buildPrompt, external, lastDue, schemaFor } from "./roles.ts";
 import { cancelJobs, enqueue, patchJob } from "./queue.ts";
 import { appendLog, customAgents, getAgent, getApp, getAutomation, getJob, getProject, getTask, hasStaging, isPaused, maxConcurrency, patchData, patchTask, setApp, setState } from "./store.ts";
 import * as cycle from "./cycle.ts";
 import { syncSoon } from "./monitor.ts";
+import { phrases } from "./phrases.ts";
+import { noteStep, parseSteps, saveSteps } from "./steps.ts";
 
 const MAX_ATTEMPTS = 3; // pierwsza próba + 2 ponowienia
 const MAX_PUBLISH = 5;
@@ -30,6 +32,7 @@ interface Prepared {
   cwd: string;
   prompt: string;
   workspace?: Workspace;
+  fullPrompt?: boolean; // the prompt is complete, without the agent's instruction and rules
 }
 interface Ctx {
   job: AgentJob;
@@ -54,8 +57,7 @@ const PRIO: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 export function pickJobs(now = Date.now()): AgentJob[] {
   if (isPaused()) return [];
   if (Number(getApp("usage_paused_until") ?? 0) > now) return [];
-  let free = maxConcurrency() - db.select().from(agentJobs).where(eq(agentJobs.status, "running")).all().length;
-  if (free <= 0) return [];
+  let free = maxConcurrency() - db.select().from(agentJobs).where(and(eq(agentJobs.status, "running"), ne(agentJobs.kind, "ask"))).all().length;
   const queued = db.select().from(agentJobs).where(eq(agentJobs.status, "queued")).all().filter((j) => j.notBefore <= now && !inflight.has(j.id));
   const rank = (j: AgentJob) => (j.kind === "develop" ? 10 + (PRIO[(j.taskId && getTask(j.taskId)?.priority) || "medium"] ?? 2) : 0);
   queued.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt);
@@ -63,8 +65,16 @@ export function pickJobs(now = Date.now()): AgentJob[] {
   const out: AgentJob[] = [];
   const starting = new Map<string, number>();
   const busyWs = new Set<string>();
+  // The owner waits for an answer, so questions don't wait for a free slot, only for the agent in the same workspace.
+  for (const j of queued.filter((x) => x.kind === "ask")) {
+    const id = j.workspaceId!;
+    if (isLocked(id) || agentRunner.isAlive(id) || busyWs.has(id)) continue;
+    busyWs.add(id);
+    out.push(j);
+  }
   for (const j of queued) {
     if (free <= 0) break;
+    if (j.kind === "ask") continue;
     const auto = getAutomation(j.projectId);
     const agent = getAgent(j.agentId);
     if (!auto?.enabled || !agent || agent.deletedAt || blockedReason(agent, auto)) continue;
@@ -172,6 +182,13 @@ ${feedback ? `\n## Take into account\n${external("feedback", feedback)}` : ""}`,
     case "review":
       return prepareReview(c);
 
+    case "ask": {
+      const task = getTask(job.taskId!)!;
+      const ws = await workspaceForQuestion(project, task, getWs(job.workspaceId!));
+      const state = `${task.autoState}${task.prNumber ? `, PR #${task.prNumber}${task.mergedAt ? " merged" : ""}` : ""}${task.waitReason ? ` (${task.waitReason})` : ""}`;
+      return { cwd: ws.worktreePath!, workspace: ws, fullPrompt: true, prompt: askPrompt(agent, job.payload.question, state, ws.agentSessionId ? "" : issueText(task.title, task.description)) };
+    }
+
     case "release": {
       const task = getTask(job.taskId!)!;
       const { sha } = task.autoData as { sha: string };
@@ -245,6 +262,36 @@ ${external("issues", openIssuesList(project.id))}`,
   }
 }
 
+// Finished work has its worktree removed, and its local branch may be gone after the merge.
+async function workspaceForQuestion(project: Project, task: Task, ws: Workspace): Promise<Workspace> {
+  if (ws.status !== "archived") return ws;
+  const repo = project.repoPath;
+  if (!ws.branchSha && !(await gitSvc.branchExists(repo, ws.branch))) {
+    const sha = await gitSvc.revParse(repo, task.prSha ?? "none").catch(() => gitSvc.revParse(repo, originRef(project)));
+    db.update(workspaces).set({ branchSha: sha }).where(eq(workspaces.id, ws.id)).run();
+  }
+  return resumeWorkspace(ws.id);
+}
+// After the answer the workspace goes back to the archive, unless the task is still in progress.
+async function closeQuestion(job: AgentJob): Promise<void> {
+  if (getJob(job.id)?.status === "queued" || !job.taskId) return;
+  const st = getTask(job.taskId)?.autoState;
+  await cycle.tidyWorkspaces(job.taskId, st === "closed" || st === "merged", job.workspaceId!);
+}
+
+export function ask(workspaceId: string, text: string): void {
+  const question = text.trim();
+  const w = getWs(workspaceId);
+  const t = getTask(w.taskId);
+  if (!w.agentId || !t || !getAgent(w.agentId)) throw new Error("this is not an agent workspace");
+  if (w.takenOver) throw new Error("you have taken this session over — ask in its terminal");
+  if (!question) throw new Error("write a question");
+  if (question.length > 10_000) throw new Error("the question is too long");
+  if (isPaused()) throw new Error("all agents are stopped — resume them in the Team view first");
+  const id = randomUUID();
+  enqueue({ projectId: t.projectId, agentId: w.agentId, kind: "ask", taskId: t.id, key: `ask:${id}`, workspaceId, payload: { question } });
+}
+
 async function prepareReview(c: Ctx): Promise<Prepared> {
   const { job, agent, project } = c;
   const repo = project.repoPath;
@@ -293,20 +340,24 @@ async function execute(jobId: string): Promise<void> {
     patchJob(jobId, { sessionId });
     if (p.workspace) db.update(workspaces).set({ agentSessionId: sessionId, runtimeStatus: "running" }).where(eq(workspaces.id, p.workspace.id)).run();
     const wsId = p.workspace?.id ?? null;
+    if (job.attempts > 1) noteStep(jobId, "attempt", `Attempt ${job.attempts}`);
     appendLog(jobId, wsId, `\x1b[1m── ${c.agent.name}: ${job.kind} (attempt ${job.attempts}) ──\x1b[0m\n`);
     const r = await runHeadless({
       runId: jobId,
       workspaceId: wsId,
       cwd: p.cwd,
-      prompt: (job.attempts > 1 && existing ? "The previous attempt was interrupted. Check the state of the work and finish it.\n\n" : "") + buildPrompt(c.agent, p.prompt),
-      schema: schemaFor(c.agent),
+      prompt: (job.attempts > 1 && existing && job.kind !== "ask" ? "The previous attempt was interrupted. Check the state of the work and finish it.\n\n" : "") + (p.fullPrompt ? p.prompt : buildPrompt(c.agent, p.prompt)),
+      schema: job.kind === "ask" ? askSchema : schemaFor(c.agent),
       sessionId,
       resume: !!existing,
       model: c.agent.model,
-      permissions: c.agent.permissions as "read" | "full",
-      timeoutMs: c.agent.timeoutMin * 60_000,
+      permissions: job.kind === "ask" ? "read" : (c.agent.permissions as "read" | "full"),
+      timeoutMs: (job.kind === "ask" ? 10 : c.agent.timeoutMin) * 60_000,
       onText: (t) => {
         if (!shuttingDown && getJob(jobId)) appendLog(jobId, wsId, t);
+      },
+      onEvent: (ev) => {
+        if (!shuttingDown && getJob(jobId)) saveSteps(jobId, parseSteps(ev, p.cwd));
       },
       onStart: (pid) => patchJob(jobId, { pid }),
     });
@@ -315,6 +366,7 @@ async function execute(jobId: string): Promise<void> {
     if (!alive()) return;
     if (!r.ok) {
       appendLog(jobId, wsId, `\x1b[31m[error] ${r.error}\x1b[0m\n`);
+      noteStep(jobId, "error", r.error ?? "unknown error");
       if (r.sessionMissing) {
         if (wsId) db.update(workspaces).set({ agentSessionId: null }).where(eq(workspaces.id, wsId)).run();
         patchJob(jobId, { status: "queued", sessionId: null, error: r.error });
@@ -332,6 +384,7 @@ async function execute(jobId: string): Promise<void> {
     if (!shuttingDown) await gitSvc.worktreeRemove(c.project.repoPath, tmpPath(c.project, jobId)).catch(() => {});
   }
   if (getJob(jobId)?.status === "publishing") await publish(jobId);
+  if (job.kind === "ask" && !shuttingDown) await closeQuestion(job);
 }
 
 function pauseForUsage(resetsAt?: number) {
@@ -348,7 +401,7 @@ function onFailure(job: AgentJob, error: string, final = false): void {
   }
   patchJob(job.id, { status: "failed", error, pid: null, finishedAt: Date.now() });
   if (job.issueId) return void cycle.patchIssue(job.issueId, { triageStatus: "error", triageReason: `Triage failed: ${error}` });
-  if (!job.taskId) return;
+  if (!job.taskId || job.kind === "ask") return; // a failed question does not touch the task
   const t = getTask(job.taskId);
   if (!t) return;
   if (job.payload.sha && job.payload.pr) return void cycle.evaluateReviews(t.id).catch((e) => console.error("[team]", e));
@@ -369,14 +422,15 @@ async function publish(jobId: string): Promise<void> {
   } catch (e: any) {
     if (getJob(jobId)?.status !== "publishing") return;
     const n = job.publishAttempts + 1;
-    appendLog(jobId, job.workspaceId, `\x1b[31m[publikacja] ${e.message}\x1b[0m\n`);
+    appendLog(jobId, job.workspaceId, `\x1b[31m[publishing] ${e.message}\x1b[0m\n`);
+    noteStep(jobId, "error", `Publishing failed: ${e.message}`);
     if (e instanceof NeedsHuman || n >= MAX_PUBLISH) onFailure({ ...job, attempts: MAX_ATTEMPTS }, e.message, true);
     else patchJob(jobId, { publishAttempts: n, error: e.message, notBefore: Date.now() + 20_000 * 2 ** n });
   }
 }
 
 async function afterPublish(job: AgentJob): Promise<void> {
-  if (job.status !== "succeeded" || !job.taskId) return;
+  if (job.status !== "succeeded" || !job.taskId || job.kind === "ask") return;
   if (job.workspaceId) await cycle.tidyWorkspaces(job.taskId, false, job.workspaceId);
   if (job.payload.sha && job.payload.pr) await cycle.evaluateReviews(job.taskId);
 }
@@ -389,6 +443,7 @@ const publishers: Record<string, (c: Ctx, r: any) => Promise<void>> = {
   release: publishRelease,
   test: publishTest,
   custom: publishCustom,
+  ask: async () => {}, // the answer stays in KAO
 };
 
 async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promise<void> {
@@ -399,7 +454,7 @@ async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promis
   const last = own.at(-1)?.id ?? null;
   if (last !== (job.payload.seenCommentId ?? null)) {
     // Rozmowa zmieniła się w trakcie oceny — wynik jest nieaktualny.
-    patchJob(job.id, { status: "cancelled", error: "nowy komentarz w trakcie oceny", finishedAt: Date.now() });
+    patchJob(job.id, { status: "cancelled", error: "a new comment arrived during the assessment", finishedAt: Date.now() });
     cycle.patchIssue(issue.id, { lastUserCommentId: last, comments: fresh.comments });
     cycle.requestTriage(cycle.getIssue(issue.id)!, `c:${last}`, job.payload.hint);
     return;
@@ -407,11 +462,12 @@ async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promis
   const say = (body: string) => github.commentOnce(project.repoPath, auto.repo!, "issue", issue.number, body, "triage", job.id);
   let decision = r.decision as string;
   let reason = r.reason as string;
+  const p = phrases(reason);
   if (decision === "accept" && (r.size === "L" || r.breaking)) {
     const approved = (job.payload.hint && r.approval_comment_id === "kao") || own.some((x) => x.id === r.approval_comment_id);
     if (!approved) {
       decision = "decline";
-      reason = `${reason}\n\nThis is a large${r.breaking ? " or breaking" : ""} change, so it needs the owner's approval. To request it, confirm in a comment and describe how it should be done.`;
+      reason = `${reason}\n\n${p.needsApproval(!!r.breaking)}`;
       r = { ...r, missing: "" };
     }
   }
@@ -421,12 +477,12 @@ async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promis
     return void cycle.patchIssue(issue.id, { triageStatus: "declined", triageReason: issue.triageReason ?? reason });
   }
   if (decision === "not_a_bug") {
-    await say(`Verification did not confirm the bug.\n\n${reason}\n\nIf the problem still occurs, reopen this issue and add details.`);
+    await say(`${p.notConfirmed}\n\n${reason}\n\n${p.reopen}`);
     await github.closeIssue(project.repoPath, auto.repo!, issue.number, "not planned");
     cycle.patchIssue(issue.id, { triageResult: r });
     return cycle.markIssueClosed(project.id, issue.number, `Bug not confirmed: ${reason}`);
   }
-  await say(`Not planned for now.\n\n${reason}${r.duplicate_of ? `\n\nSimilar issue: #${r.duplicate_of}.` : ""}${r.missing ? `\n\n**What is needed:** ${r.missing}` : ""}\n\nA new comment from the owner will trigger another assessment.`);
+  await say(`${p.notPlanned}\n\n${reason}${r.duplicate_of ? `\n\n${p.similar(r.duplicate_of)}` : ""}${r.missing ? `\n\n**${p.needed}** ${r.missing}` : ""}\n\n${p.reassess}`);
   cycle.patchIssue(issue.id, { triageStatus: "declined", triageReason: reason, triageResult: r });
 }
 
@@ -434,6 +490,7 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
   const task = getTask((job.payload.ownTaskId as string) ?? job.taskId!)!;
   const ws = getWs(job.workspaceId!);
   const cwd = ws.worktreePath!;
+  const p = phrases(r.summary);
   if (r.status === "blocked") throw new NeedsHuman(r.question || r.summary);
   const dirty = await gitSvc.isDirty(cwd);
   const ahead = await gitSvc.commitsAhead(cwd, job.payload.startSha);
@@ -443,7 +500,7 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
   }
   if (r.status === "not_reproducible") {
     if (task.autoData?.type !== "bug" || task.autoData?.verifyFailures || task.prNumber || !task.issueNumber) throw new NeedsHuman(`the problem was not reproduced: ${r.summary}`);
-    await github.commentOnce(project.repoPath, auto.repo!, "issue", task.issueNumber, `The bug could not be reproduced.\n\n${r.summary}\n\nIf the problem still occurs, reopen this issue and add details.`, agent.role, job.id);
+    await github.commentOnce(project.repoPath, auto.repo!, "issue", task.issueNumber, `${p.notReproduced}\n\n${r.summary}\n\n${p.reopen}`, agent.role, job.id);
     await github.closeIssue(project.repoPath, auto.repo!, task.issueNumber, "not planned");
     cycle.markIssueClosed(project.id, task.issueNumber, `Bug not reproduced: ${r.summary}`);
     setState(task.id, "closed");
@@ -454,7 +511,7 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
   await gitSvc.git(cwd, ["push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`]);
   const sha = await gitSvc.revParse(cwd, "HEAD");
   if (task.prNumber) {
-    await github.commentOnce(project.repoPath, auto.repo!, "pr", task.prNumber, `Changes: ${r.summary}`, agent.role, job.id);
+    await github.commentOnce(project.repoPath, auto.repo!, "pr", task.prNumber, `${p.changes} ${r.summary}`, agent.role, job.id);
     // Lista PR pobrana tuż przed push może jeszcze zwrócić starą wersję — ma zostać zignorowana.
     if (task.prSha && task.prSha !== sha) patchData(task.id, { staleShas: [...(task.autoData?.staleShas ?? []), task.prSha] });
     patchTask(task.id, { prSha: sha, prChecks: "pending" });
@@ -464,7 +521,7 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
       branch: ws.branch,
       base: project.defaultBranch,
       title: r.title,
-      body: `${r.summary}${r.tests ? `\n\n## Verification\n\n${r.tests}` : ""}${task.issueNumber ? `\n\nRefs #${task.issueNumber}` : ""}`,
+      body: `${r.summary}${r.tests ? `\n\n## ${p.verification}\n\n${r.tests}` : ""}${task.issueNumber ? `\n\nRefs #${task.issueNumber}` : ""}`,
       role: agent.role,
       jobId: job.id,
     });
@@ -476,21 +533,22 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
 }
 
 async function publishReview({ job, agent, project, auto }: Ctx, r: any): Promise<void> {
-  const title = cycle.isBlockingReview(r) ? "changes requested" : "no blocking findings";
-  await github.commentOnce(project.repoPath, auto.repo!, "pr", job.payload.pr, `### ${agent.name}: ${title}\n\n${cycle.formatReview(r)}\n\nVersion: ${job.payload.sha}`, agent.role, job.id);
+  const p = phrases(r.summary);
+  const title = cycle.isBlockingReview(r) ? p.changesRequested : p.noBlocking;
+  await github.commentOnce(project.repoPath, auto.repo!, "pr", job.payload.pr, `### ${agent.name}: ${title}\n\n${cycle.formatReview(r)}\n\n${p.version} ${job.payload.sha}`, agent.role, job.id);
 }
 
-async function createIssues({ job, agent, project, auto }: Ctx, bugs: any[], context: string): Promise<void> {
+async function createIssues({ job, agent, project, auto }: Ctx, bugs: any[], context: (p: ReturnType<typeof phrases>) => string): Promise<void> {
   const order = ["critical", "high", "medium", "low"];
   const top = bugs.map((b, i) => ({ ...b, i })).sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity)).slice(0, auto.maxIssuesPerRun);
-  for (const b of top) await github.createIssueOnce(project.repoPath, auto.repo!, b.title, `${b.body}\n\n${context}`, agent.role, job.id, String(b.i));
+  for (const b of top) await github.createIssueOnce(project.repoPath, auto.repo!, b.title, `${b.body}\n\n${context(phrases(b.body))}`, agent.role, job.id, String(b.i));
   if (top.length) syncSoon(project.id, 5_000);
 }
 
 async function publishCustom(c: Ctx, r: any): Promise<void> {
   if (c.agent.output === "pull_request") return publishDevelop(c, r);
   if (c.agent.output === "pr_comment") return publishReview(c, r);
-  if (c.agent.output === "issues") await createIssues(c, r.bugs ?? [], `Reported by the ${c.agent.name} agent.`);
+  if (c.agent.output === "issues") await createIssues(c, r.bugs ?? [], (p) => p.reportedBy(c.agent.name));
 }
 
 const VERSION = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -520,7 +578,7 @@ async function publishRelease({ job, project, auto }: Ctx, r: any): Promise<void
 // Komenda pochodzi wyłącznie z konfiguracji projektu, nigdy od agenta.
 function runDeploy(cmd: string, cwd: string, env: Record<string, string>, log: (t: string) => void): Promise<number> {
   return new Promise((resolve) => {
-    const p = spawn("bash", ["-c", cmd], { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn("bash", ["-c", cmd], { cwd, env: { ...projectEnv(), ...env }, stdio: ["ignore", "pipe", "pipe"] });
     const t = setTimeout(() => p.kill("SIGKILL"), 30 * 60_000);
     p.stdout.on("data", (x) => log(String(x)));
     p.stderr.on("data", (x) => log(String(x)));
@@ -548,7 +606,7 @@ async function waitHealthy(url: string): Promise<boolean> {
 async function publishTest(c: Ctx, r: any): Promise<void> {
   const task = getTask(c.job.taskId!)!;
   const d = task.autoData!;
-  await createIssues(c, r.bugs ?? [], `Found on staging in version ${d.version}.`);
+  await createIssues(c, r.bugs ?? [], (p) => p.foundOnStaging(d.version));
   const lines: string[] = [];
   for (const id of d.items as string[]) {
     const t = getTask(id);
@@ -643,7 +701,7 @@ export function runSchedules(now = Date.now()): void {
     for (const ag of customAgents(a.projectId, "schedule")) {
       const due = lastDue(ag.schedule ?? "", now);
       if (due === null || due <= (ag.scheduleCursor ?? ag.createdAt)) continue;
-      const busy = db.select().from(agentJobs).where(and(eq(agentJobs.agentId, ag.id), inArray(agentJobs.status, ["queued", "running", "publishing"]))).get();
+      const busy = db.select().from(agentJobs).where(and(eq(agentJobs.agentId, ag.id), ne(agentJobs.kind, "ask"), inArray(agentJobs.status, ["queued", "running", "publishing"]))).get();
       if (!busy) enqueue({ projectId: a.projectId, agentId: ag.id, kind: "custom", key: `custom:${ag.id}:schedule:${due}` });
       patchAgentCursor(ag.id, due);
     }
@@ -703,6 +761,8 @@ export function startDispatcher(onActive: () => void): void {
       return void setTimeout(tryStart, 30_000).unref();
     }
     await recover();
+    // Branches left by reviews and tests finished before KAO started removing them.
+    for (const w of db.select().from(workspaces).where(and(isNotNull(workspaces.agentId), eq(workspaces.status, "archived"))).all()) await releaseAgentBranch(w.id).catch(() => {});
     active = true;
     setInterval(tick, 5000).unref();
     onActive();

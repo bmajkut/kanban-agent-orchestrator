@@ -76,6 +76,21 @@ System SHALL pozwalać oznaczyć jako blokującego agenta, który komentuje nowe
 - **WHEN** użytkownik wyłącza lub usuwa agenta, na którego czeka PR
 - **THEN** PR przestaje na niego czekać
 
+### Requirement: Własna etykieta agenta
+System SHALL pozwalać nadać etykietę agentowi Triage, Reviewerowi oraz własnym agentom działającym na wersjach PR i po merge. Pusta oznacza zasady zespołu. Agent z własną etykietą MUST brać tylko issues lub PR z nią, a w przypadku PR zespołu także według etykiet issue, z którego powstał. PR zespołu MUST zawsze przejść przez Reviewera.
+
+#### Scenario: Kilku reviewerów
+- **WHEN** PR użytkownika ma tylko etykietę jednego z agentów review
+- **THEN** sprawdza go tylko ten agent i tylko na jego decyzję czeka PR
+
+#### Scenario: Etykieta dodana po review
+- **WHEN** użytkownik dodaje do sprawdzonego PR etykietę kolejnego agenta
+- **THEN** ten agent sprawdza bieżącą wersję, a pozostali nie powtarzają pracy
+
+#### Scenario: Brak agenta blokującego
+- **WHEN** do PR użytkownika pasują tylko agenci nieblokujący
+- **THEN** PR czeka na merge z informacją, że nikt nie musi go zaakceptować
+
 ### Requirement: Usunięcie własnego agenta
 System SHALL pozwalać usunąć własnego agenta po potwierdzeniu, z zachowaniem historii jego akcji.
 

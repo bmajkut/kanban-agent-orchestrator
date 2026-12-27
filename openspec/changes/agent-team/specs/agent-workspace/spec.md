@@ -36,3 +36,8 @@ System SHALL archiwizować workspace'y Reviewera, Release i Testera po udanej ak
 
 - **WHEN** workspace Developera ma po merge niezacommitowane zmiany
 - **THEN** nie jest archiwizowany automatycznie
+
+#### Scenario: Lokalna gałąź po akcji
+
+- **WHEN** archiwizowany jest workspace review, wydania lub testów bez własnych, niewypchniętych commitów
+- **THEN** jego lokalna gałąź znika, a wznowienie workspace'a odtwarza ją z tego samego commita

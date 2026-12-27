@@ -2,15 +2,17 @@ import { Hono, type Context } from "hono";
 import { and, desc, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
-import { agentJobs, agents, githubIssues, projectAutomation, projects, stages, tasks, type Agent, type Automation } from "../db/schema.ts";
+import { agentJobs, agents, githubIssues, projectAutomation, projects, stages, tasks, type Agent, type Automation, type GithubIssue } from "../db/schema.ts";
 import { YOLO } from "../config.ts";
 import * as github from "../team/github.ts";
 import { CORE, contractFor, validateCustom, type CoreRole } from "../team/roles.ts";
 import { ACTIVE, cancelJobs, enqueue, interruptRunning } from "../team/queue.ts";
-import { blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
-import { ignoredPr, syncProject } from "../team/monitor.ts";
+import { ask, blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
+import { createLabels, issueLabel, parseLabel, prLabel, wantsIssue, wantsPr } from "../team/labels.ts";
+import { ignoredPr, leaveIssues, syncProject } from "../team/monitor.ts";
 import * as cycle from "../team/cycle.ts";
-import { ensureAutomation, ensureTeam, getAgent, getApp, getAutomation, getProject, getTask, isPaused, listAgents, maxConcurrency, readJobLog, setApp } from "../team/store.ts";
+import { activity, getStep, workspaceActivity } from "../team/steps.ts";
+import { ensureAutomation, ensureTeam, getAgent, getApp, getAutomation, getJob, getProject, getTask, isPaused, listAgents, maxConcurrency, readJobLog, setApp } from "../team/store.ts";
 
 export const teamApi = new Hono();
 
@@ -97,20 +99,53 @@ teamApi.patch("/projects/:id/automation", h((c, b) => {
   }
   if (b.stagingDeployCommand !== undefined) set.stagingDeployCommand = String(b.stagingDeployCommand).trim();
   if (b.trustedAuthors !== undefined) set.trustedAuthors = String(b.trustedAuthors).trim();
+  if (b.label !== undefined && !(set.label = parseLabel(b.label))) throw new Bad("enter the team's label");
+  for (const k of ["labelIssues", "labelPrs"] as const) if (b[k] !== undefined) set[k] = !!b[k];
   if (Object.keys(set).length) db.update(projectAutomation).set(set).where(eq(projectAutomation.projectId, cur.projectId)).run();
+  if (set.label && set.label !== cur.label) publishLabels(cur.projectId);
   kick();
   return getAutomation(cur.projectId);
 }));
-teamApi.post("/projects/:id/automation/enable", h(async (c) => {
+const publishLabels = (projectId: string) => void createLabels(projectId, getProject(projectId)!.repoPath);
+// What is already open on GitHub, so the user can decide whether the team should take it on.
+teamApi.get("/projects/:id/automation/existing", h(async (c) => {
+  const p = must(getProject(id(c)), "project");
+  const { repo, login } = await repoAccess(p.repoPath);
+  const issues = await github.listOpenIssues(p.repoPath, repo);
+  const authors = new Set([login, ...getAutomation(p.id)!.trustedAuthors.split(",").map((x) => x.trim())].map((x) => x.toLowerCase()));
+  return {
+    issues: issues.filter((i) => authors.has(i.author.toLowerCase()) && wantsIssue(p.id, i) && (cycle.issueByNumber(p.id, i.number)?.triageStatus ?? "none") === "none").length,
+    prs: (await untrackedPrs(p, repo)).filter((x) => authors.has(x.author.toLowerCase()) && wantsPr(p.id, x.labels)).length,
+  };
+}));
+const repoAccess = (cwd: string) =>
+  github.repoInfo(cwd).catch((e) => {
+    throw new Bad(`no access to GitHub: ${e.message}`);
+  });
+const untrackedPrs = async (p: { id: string; repoPath: string; defaultBranch: string }, repo: string) =>
+  (await github.listOpenPrs(p.repoPath, repo)).filter(
+    (x) => !x.draft && x.base === p.defaultBranch && !github.isFromKao(x.body) && !db.select().from(tasks).where(and(eq(tasks.projectId, p.id), eq(tasks.prNumber, x.number))).get(),
+  );
+const triageAll = (projectId: string) =>
+  db.select().from(githubIssues).where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"), eq(githubIssues.trusted, true), eq(githubIssues.triageStatus, "none"))).all()
+    .filter((i) => wantsIssue(projectId, i) && cycle.requestTriage(i, "manual-all")).length;
+
+teamApi.post("/projects/:id/automation/enable", h(async (c, b) => {
   const p = must(getProject(id(c)), "project");
   ensureTeam(p.id);
   const a = getAutomation(p.id)!;
   if (STAGE_KEYS.some((k) => !a[k])) throw new Bad("map the board stages for the team's cycle first");
-  const info = await github.repoInfo(p.repoPath).catch((e) => {
-    throw new Bad(`no access to GitHub: ${e.message}`);
-  });
+  const info = await repoAccess(p.repoPath);
+  // PRs the user left out stay on the "not reviewed" list and can be sent to review one by one.
+  if (typeof b.existingPrs === "boolean") for (const x of await untrackedPrs(p, info.repo)) if (wantsPr(p.id, x.labels)) setApp(ignoredPr(p.id, x.number), b.existingPrs ? "" : "1");
+  const left = b.existingIssues === false ? await github.listOpenIssues(p.repoPath, info.repo) : [];
   db.update(projectAutomation).set({ enabled: true, since: a.since ?? new Date().toISOString(), repo: info.repo, login: info.login, lastError: null }).where(eq(projectAutomation.projectId, p.id)).run();
-  void syncProject(p.id).then(tick);
+  leaveIssues(p.id, left);
+  publishLabels(p.id);
+  void syncProject(p.id).then(() => {
+    if (b.existingIssues === true && getAutomation(p.id)?.enabled) triageAll(p.id);
+    tick();
+  });
   return getAutomation(p.id);
 }));
 teamApi.post("/projects/:id/automation/disable", h((c) => {
@@ -137,7 +172,13 @@ teamApi.post("/projects/:id/release", h(async (c) => {
 }));
 teamApi.post("/projects/:id/prs/:n/review", h(async (c) => {
   const a = enabledAutomation(id(c));
-  const pr = await github.viewPr(getProject(id(c))!.repoPath, a.repo!, Number(c.req.param("n")));
+  const cwd = getProject(id(c))!.repoPath;
+  const pr = await github.viewPr(cwd, a.repo!, Number(c.req.param("n")));
+  if (!wantsPr(id(c), pr.labels)) {
+    const label = prLabel(id(c))!;
+    await github.addLabel(cwd, a.repo!, pr.number, label);
+    pr.labels.push(label);
+  }
   const t = cycle.trackPr(id(c), pr);
   await cycle.onPrUpdate(t.id, pr);
   kick();
@@ -170,11 +211,14 @@ function common(b: any): Partial<Agent> {
     if (!Number.isInteger(n) || n < 1 || n > 600) throw new Bad("time limit: 1–600 minutes");
     set.timeoutMin = n;
   }
+  if (b.label !== undefined) set.label = parseLabel(b.label) || null;
   if (set.name === "") throw new Bad("enter the agent's name");
   if (set.instruction !== undefined && !set.instruction.trim()) throw new Bad("describe how the agent should behave");
   if (set.model && !/^[\w.[\]-]+$/.test(set.model)) throw new Bad("invalid model name");
   return set;
 }
+// Agents that pick issues or PRs. The others get their work from the team or run on their own.
+const LABELLED: (string | null)[] = ["triage", "reviewer", "pr_version", "merged"];
 const customFields = (b: any) => ({
   trigger: b.trigger ?? null,
   schedule: b.trigger === "schedule" ? (b.schedule ?? null) : null,
@@ -188,9 +232,11 @@ teamApi.post("/projects/:id/agents", h((c, b) => {
   const v = { ...common({ ...b, name: b.name ?? "", instruction: b.instruction ?? "" }), ...customFields(b) };
   const bad = validateCustom(v as any);
   if (bad) throw new Bad(bad);
+  if (!LABELLED.includes(v.trigger)) v.label = null;
   ensureTeam(projectId);
   const aid = nanoid();
   db.insert(agents).values({ ...(v as any), id: aid, projectId, kind: "custom", role: "custom", createdAt: Date.now() }).run();
+  if (v.label) publishLabels(projectId);
   return agentView(getAgent(aid)!);
 }));
 const reevaluate = async (projectId: string) => {
@@ -207,7 +253,9 @@ teamApi.patch("/agents/:id", h(async (c, b) => {
     set = { ...set, ...customFields({ ...a, ...b }) };
     if (set.schedule !== a.schedule) set.scheduleCursor = Date.now();
   }
-  if (Object.keys(set).length) db.update(agents).set(set).where(eq(agents.id, a.id)).run();
+  if (!LABELLED.includes(a.kind === "core" ? a.role : (set.trigger ?? null))) set.label = null;
+  db.update(agents).set(set).where(eq(agents.id, a.id)).run();
+  if (set.label && set.label !== a.label) publishLabels(a.projectId);
   await reevaluate(a.projectId).catch((e) => console.warn("[team]", e.message));
   kick();
   return agentView(getAgent(a.id)!);
@@ -240,14 +288,20 @@ teamApi.post("/agents/:id/run", h((c, b) => {
   enqueue({ projectId: a.projectId, agentId: a.id, kind: "custom", key: `custom:${a.id}:manual:${nanoid(6)}`, payload: { hint: String(b.hint ?? "").trim() || null } });
   kick();
 }));
+teamApi.get("/jobs/:id/activity", h((c) => [activity(must(getJob(id(c)), "action"))]));
+teamApi.get("/workspaces/:id/activity", h((c) => workspaceActivity(id(c))));
+teamApi.get("/steps/:id", h((c) => {
+  const s = must(getStep(Number(id(c))), "step");
+  return { detail: s.detail, output: s.output };
+}));
 teamApi.get("/jobs/:id/log", h((c) => readJobLog(id(c))));
 
 /* ---------------- Issues ---------------- */
 
-teamApi.get("/projects/:id/issues", h((c) => ({
+teamApi.get("/projects/:id/issues", h((c) => ensureAutomation(must(getProject(id(c)), "project").id) && ({
   issues: db.select().from(githubIssues).where(and(eq(githubIssues.projectId, id(c)), or(eq(githubIssues.state, "open"), isNotNull(githubIssues.triageResult)))).orderBy(desc(githubIssues.number)).all()
-    .map(({ body, comments, ...i }) => ({ ...i, commentCount: comments.length, taskActive: !!cycle.activeTaskOf({ ...i, body, comments }) })),
-  foreignPrs: getAutomation(id(c))?.untrustedPrs ?? [],
+    .map(({ body, comments, ...i }) => ({ ...i, picked: wantsIssue(id(c), { body, labels: i.labels }), commentCount: comments.length, taskActive: !!cycle.activeTaskOf({ ...i, body, comments }) })),
+  foreignPrs: (getAutomation(id(c))?.untrustedPrs ?? []).filter((x) => !db.select().from(tasks).where(and(eq(tasks.projectId, id(c)), eq(tasks.prNumber, x.number))).get()),
 })));
 const openIssue = (c: Context) => {
   const i = must(cycle.getIssue(id(c)), "issue");
@@ -256,13 +310,22 @@ const openIssue = (c: Context) => {
   if (cycle.activeTaskOf(i)) throw new Bad("the issue already has an active task");
   return i;
 };
-teamApi.post("/issues/:id/triage", h((c, b) => {
+// Handing an issue over by hand marks it on GitHub like any other issue of the team.
+const claim = async (i: GithubIssue) => {
+  if (wantsIssue(i.projectId, i)) return;
+  const label = issueLabel(i.projectId)!;
+  await github.addLabel(getProject(i.projectId)!.repoPath, getAutomation(i.projectId)!.repo!, i.number, label);
+  cycle.patchIssue(i.id, { labels: [...(i.labels ?? []), label] });
+};
+teamApi.post("/issues/:id/triage", h(async (c, b) => {
   const i = openIssue(c);
+  await claim(i);
   if (!cycle.requestTriage(i, `manual:${nanoid(6)}`, b.hint)) throw new Bad("triage of this issue is already in progress");
   kick();
 }));
-teamApi.post("/issues/:id/accept", h((c, b) => {
+teamApi.post("/issues/:id/accept", h(async (c, b) => {
   const i = openIssue(c);
+  await claim(i);
   cancelJobs(eq(agentJobs.issueId, i.id), "requested by the user");
   const t = cycle.acceptIssue(i, i.triageResult, String(b.hint ?? "").trim() || null);
   kick();
@@ -270,8 +333,7 @@ teamApi.post("/issues/:id/accept", h((c, b) => {
 }));
 teamApi.post("/projects/:id/issues/triage-all", h((c) => {
   enabledAutomation(id(c));
-  const rows = db.select().from(githubIssues).where(and(eq(githubIssues.projectId, id(c)), eq(githubIssues.state, "open"), eq(githubIssues.trusted, true), eq(githubIssues.triageStatus, "none"))).all();
-  const n = rows.filter((i) => cycle.requestTriage(i, "manual-all")).length;
+  const n = triageAll(id(c));
   kick();
   return n;
 }));
@@ -283,6 +345,10 @@ teamApi.post("/tasks/:id/decision", h(async (c, b) => {
   await decide(id(c), b.action, String(b.comment ?? ""));
   kick();
   return getTask(id(c));
+}));
+teamApi.post("/workspaces/:id/ask", h((c, b) => {
+  ask(id(c), String(b.question ?? ""));
+  kick();
 }));
 teamApi.post("/workspaces/:id/takeover", h((c) => takeOver(id(c))));
 
