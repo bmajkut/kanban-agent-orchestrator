@@ -178,7 +178,7 @@ api.post("/projects/:id/tasks", async (c) => {
   if (projStages.length === 0) return c.json(err("project has no stages"), 400);
   const stageId = body.stageId && projStages.some((s) => s.id === body.stageId) ? body.stageId : projStages[0].id;
   const priority = body.priority && PRIORITIES.includes(body.priority) ? body.priority : "medium";
-  const count = db.select().from(tasks).where(eq(tasks.stageId, stageId)).all().length;
+  const count = db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, stageId)).get()?.n ?? 0;
   const id = nanoid();
   db.insert(tasks)
     .values({ id, projectId, stageId, title: body.title.trim(), description: body.description?.trim() || "", priority, position: count })
@@ -203,11 +203,41 @@ api.patch("/tasks/:id", async (c) => {
       description: body.description ?? t.description,
       stageId: body.stageId || t.stageId,
       priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
-      position: body.position ?? t.position,
+      // changing the column without a position (status select) → bottom of the new column
+      position:
+        body.position ??
+        (body.stageId && body.stageId !== t.stageId
+          ? (db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, body.stageId)).get()?.n ?? 0)
+          : t.position),
     })
     .where(eq(tasks.id, id))
     .run();
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
+});
+
+// Order of a column: put `taskId` into stage `:id` at `index` (0 = top) and renumber the
+// column 0..n-1 in one transaction. Moves between columns and within a column alike.
+api.post("/stages/:id/move-task", async (c) => {
+  const stageId = c.req.param("id");
+  const body = await c.req.json<{ taskId?: string; index?: number }>();
+  const st = db.select().from(stages).where(eq(stages.id, stageId)).get();
+  if (!st) return c.json(err("stage does not exist"), 404);
+  const t = body.taskId ? db.select().from(tasks).where(eq(tasks.id, body.taskId)).get() : undefined;
+  if (!t || t.projectId !== st.projectId) return c.json(err("task does not exist in this project"), 404);
+  const column = db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.stageId, stageId))
+    .orderBy(asc(tasks.position), asc(tasks.createdAt))
+    .all()
+    .map((r) => r.id)
+    .filter((id) => id !== t.id);
+  const index = Math.max(0, Math.min(column.length, Math.floor(Number(body.index) || 0)));
+  column.splice(index, 0, t.id);
+  db.transaction((tx) => {
+    column.forEach((id, position) => tx.update(tasks).set({ stageId, position }).where(eq(tasks.id, id)).run());
+  });
+  return c.json(ok(db.select().from(tasks).where(eq(tasks.id, t.id)).get()));
 });
 
 api.delete("/tasks/:id", async (c) => {

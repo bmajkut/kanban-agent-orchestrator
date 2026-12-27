@@ -32,7 +32,8 @@ export function Board({
   const [stages, setStages] = useState<Stage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [dragTask, setDragTask] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState<string | null>(null);
+  // where the dragged card would land: column + the card it goes before (null = end)
+  const [drop, setDrop] = useState<{ stageId: string; beforeId: string | null } | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
 
   const load = async () => {
@@ -54,10 +55,62 @@ export function Board({
     })();
   }, [newTaskRequested]);
 
-  const moveTask = async (taskId: string, stageId: string) => {
-    setTasks((ts) => ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)));
-    await api.updateTask(taskId, { stageId });
-    load();
+  // Full (unfiltered) order of a column, top to bottom.
+  const columnIds = (list: Task[], stageId: string) =>
+    list.filter((t) => t.stageId === stageId).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt).map((t) => t.id);
+
+  // Put a task into a column at `index` of that column (without the task itself).
+  const moveTask = async (taskId: string, stageId: string, index: number) => {
+    setTasks((ts) => {
+      const ids = columnIds(ts, stageId).filter((id) => id !== taskId);
+      ids.splice(index, 0, taskId);
+      return ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)).map((t) => (ids.includes(t.id) ? { ...t, position: ids.indexOf(t.id) } : t));
+    });
+    try {
+      await api.moveTask(taskId, stageId, index);
+    } finally {
+      load();
+    }
+  };
+
+  const dropAt = (taskId: string, stageId: string, beforeId: string | null) => {
+    const ids = columnIds(tasks, stageId).filter((id) => id !== taskId);
+    const at = beforeId ? ids.indexOf(beforeId) : -1;
+    moveTask(taskId, stageId, at === -1 ? ids.length : at);
+  };
+
+  // Card under the pointer → insert before the first card whose middle is below it.
+  const beforeIdAt = (column: HTMLElement, y: number): string | null => {
+    for (const el of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
+      if (el.dataset.taskId === dragTask) continue;
+      const r = el.getBoundingClientRect();
+      if (y < r.top + r.height / 2) return el.dataset.taskId!;
+    }
+    return null;
+  };
+
+  // Alt+↑/↓ moves the focused card within its column, Alt+←/→ to the neighbouring column.
+  const onCardKey = (e: React.KeyboardEvent, t: Task) => {
+    if (!e.altKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    const ids = columnIds(tasks, t.stageId);
+    const i = ids.indexOf(t.id);
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      const to = e.key === "ArrowUp" ? i - 1 : i + 1;
+      if (to < 0 || to >= ids.length) return;
+      moveTask(t.id, t.stageId, to);
+    } else {
+      const si = stages.findIndex((s) => s.id === t.stageId) + (e.key === "ArrowLeft" ? -1 : 1);
+      const target = stages[si];
+      if (!target) return;
+      moveTask(t.id, target.id, Math.min(i, columnIds(tasks, target.id).length));
+    }
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-id="${t.id}"]`)?.focus());
+  };
+
+  const endDrag = () => {
+    setDragTask(null);
+    setDrop(null);
   };
 
   const q = search.trim().toLowerCase();
@@ -67,23 +120,28 @@ export function Board({
     <>
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
         {stages.map((stage) => {
-          const colTasks = tasks.filter((t) => t.stageId === stage.id && matches(t)).sort((a, b) => a.position - b.position);
+          const colTasks = tasks.filter((t) => t.stageId === stage.id && matches(t)).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt);
           return (
             <section
               key={stage.id}
               aria-label={stage.name}
               onDragOver={(e) => {
+                if (!dragTask) return;
                 e.preventDefault();
-                setDragOver(stage.id);
+                e.dataTransfer.dropEffect = "move";
+                const beforeId = beforeIdAt(e.currentTarget, e.clientY);
+                if (drop?.stageId !== stage.id || drop.beforeId !== beforeId) setDrop({ stageId: stage.id, beforeId });
               }}
-              onDragLeave={() => setDragOver((s) => (s === stage.id ? null : s))}
-              onDrop={() => {
-                if (dragTask) moveTask(dragTask, stage.id);
-                setDragTask(null);
-                setDragOver(null);
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d?.stageId === stage.id ? null : d));
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragTask) dropAt(dragTask, stage.id, beforeIdAt(e.currentTarget, e.clientY));
+                endDrag();
               }}
               className={`flex min-w-[280px] flex-1 basis-0 flex-col rounded-xl border bg-bg-elevated transition-colors ${
-                dragOver === stage.id ? "border-accent ring-1 ring-accent/40" : "border-border"
+                drop?.stageId === stage.id ? "border-accent/60" : "border-border"
               }`}
             >
               <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
@@ -94,13 +152,30 @@ export function Board({
                 {colTasks.map((t) => {
                   const pm = prioMeta(t.priority);
                   const st = taskStatus(t.id, workspaces);
+                  // drop indicator: a line drawn above (or below the last) card, no layout shift
+                  const lineAbove = drop?.stageId === stage.id && drop.beforeId === t.id;
+                  const lineBelow = drop?.stageId === stage.id && drop.beforeId === null && t.id === colTasks.filter((x) => x.id !== dragTask).at(-1)?.id;
                   return (
                     <button
                       key={t.id}
+                      data-task-id={t.id}
                       draggable
-                      onDragStart={() => setDragTask(t.id)}
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", t.id);
+                        setDragTask(t.id);
+                      }}
+                      onDragEnd={endDrag}
+                      onKeyDown={(e) => onCardKey(e, t)}
                       onClick={() => onOpenTask(t.id)}
-                      className="block w-full rounded-[10px] border border-border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover"
+                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+                      className={`block w-full cursor-grab rounded-[10px] border border-border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${
+                        dragTask === t.id ? "opacity-40" : ""
+                      } ${
+                        lineAbove || lineBelow
+                          ? `relative before:pointer-events-none before:absolute before:inset-x-0 before:h-[3px] before:rounded-full before:bg-accent-hover ${lineAbove ? "before:-top-[6.5px]" : "before:-bottom-[6.5px]"}`
+                          : ""
+                      }`}
                     >
                       <div className="text-base leading-5 font-medium text-text">{t.title}</div>
                       {t.description && <div className="mt-1 line-clamp-2 text-xs text-text-muted">{t.description}</div>}
