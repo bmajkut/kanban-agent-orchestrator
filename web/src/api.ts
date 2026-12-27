@@ -38,6 +38,7 @@ export const api = {
   updateProject: (id: string, patch: { name?: string; defaultBranch?: string; defaultAgentType?: string }) =>
     req<Project>("PATCH", `/projects/${id}`, patch),
   updateTask: (id: string, patch: Partial<Task>) => req<Task>("PATCH", `/tasks/${id}`, patch),
+  moveTask: (taskId: string, stageId: string, index: number) => req<Task>("POST", `/stages/${stageId}/move-task`, { taskId, index }),
   deleteTask: (id: string, deleteBranches = false) =>
     req<boolean>("DELETE", `/tasks/${id}?deleteBranches=${deleteBranches}`),
   // workspaces
