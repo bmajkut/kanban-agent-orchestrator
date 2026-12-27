@@ -1,34 +1,35 @@
 # agent-board
 
-Lokalny orchestrator sesji agentów AI (Claude Code) nad gitem — kanban tasków, workspace = git worktree, żywa sesja agenta w terminalu, diff. Alternatywa dla vibe-kanban.
+A local orchestrator for AI coding agent (Claude Code) sessions on top of git — task kanban, workspace = git worktree, live agent session in a terminal, diff. Alternative to vibe-kanban.
 
 ## Stack
-- Backend: Node + Hono + WebSocket, `node-pty` (PTY), SQLite (Drizzle), uruchamiany przez `tsx` (TypeScript w runtime).
-- Frontend: React + Vite + `@xterm/xterm`, Tailwind. W produkcji serwowany przez backend z `server/public` (jeden origin).
-- Dev: `npm run dev` (Vite :5174 + serwer :3001). Build: `npm run build`. Prod: `npm start` / pm2.
+- Backend: Node + Hono + WebSocket, `node-pty` (PTY), SQLite (Drizzle), run via `tsx` (TypeScript at runtime).
+- Frontend: React + Vite + `@xterm/xterm`, Tailwind. In production served by the backend from `server/public` (single origin).
+- Dev: `npm run dev` (Vite :5174 + server :3001). Build: `npm run build`. Prod: `npm start` / pm2.
 
-## Operacje / Deployment
+## Operations / Deployment
 
-Wdrożenie na serwerze: usługa **pm2** (`ecosystem.config.cjs`) za **Tailscale** (port 80 w tailnecie).
-Pełny runbook: **skill `deploy`** (`.claude/skills/deploy/SKILL.md`) — status / deploy / restart / bootstrap / health.
+Server deployment: **pm2** service (`ecosystem.config.cjs`) behind **Tailscale** (port 80 on the tailnet).
+Full runbook: **`deploy` skill** (`.claude/skills/deploy/SKILL.md`) — status / deploy / restart / bootstrap / health.
 
-### ⚠️ Barierki bezpieczeństwa (KRYTYCZNE)
+### ⚠️ Security guardrails (CRITICAL)
 
-Aplikacja **nie ma autoryzacji** i uruchamia agenta w trybie **YOLO** (`--dangerously-skip-permissions`).
-Tailnet (Tailscale) jest **jedyną** granicą bezpieczeństwa. Dlatego:
+The application has **no authorization** and runs the agent in **YOLO mode** (`--dangerously-skip-permissions`).
+The tailnet (Tailscale) is the **only** security boundary. Therefore:
 
-- **NIGDY** `HOST=0.0.0.0` w produkcji — serwer ma nasłuchiwać tylko na `127.0.0.1` (`HOST` w `ecosystem.config.cjs`).
-- **NIGDY** `npm run dev` na produkcji — Vite (5174) byłby drugą, osobno wystawioną powierzchnią.
-- **NIGDY** nie wystawiaj poza tailnet (żadnego `tailscale funnel`, port-forwardu, publicznego bindu).
-- Jedyne wejście produkcyjne: `tailscale serve --bg --http=80 http://127.0.0.1:3001`.
+- **NEVER** `HOST=0.0.0.0` in production — the server must listen only on `127.0.0.1` (`HOST` in `ecosystem.config.cjs`).
+- **NEVER** `npm run dev` in production — Vite (5174) would be a second, separately exposed surface.
+- **NEVER** expose it outside the tailnet (no `tailscale funnel`, no port-forward, no public bind).
+- The only production entry point: `tailscale serve --bg --http=80 http://127.0.0.1:3001`.
 
-### Zespół agentów
-- Kod: `server/src/team/` (monitor, dyspozytor, reguły cyklu), `server/src/agent/headlessRunner.ts`, `web/src/team/`. Testy: `npm test`.
-- **NIGDY** nie dodawaj automatycznego merge ani wdrożeń produkcyjnych — to decyzje użytkownika.
-- **NIGDY** nie rozszerzaj zaufanych autorów na obcych bez izolacji agentów (działają w YOLO na koncie systemowym).
-- Zapisy na GitHubie wykonuje backend i muszą być idempotentne (znacznik `kao:job`), bo publikacja bywa ponawiana.
+### Agent team
+- Code: `server/src/team/` (monitor, dispatcher, cycle rules), `server/src/agent/headlessRunner.ts`, `web/src/team/`. Tests: `npm test`.
+- **NEVER** add automatic merges or production deployments — those are the user's decisions.
+- **NEVER** extend trusted authors to strangers without isolating the agents (they run in YOLO mode on the system account).
+- The backend does all GitHub writes, and they must be idempotent (`kao:job` marker) because publishing may be retried.
 
-## Konfiguracja (env)
-- `PORT` (domyślnie 3001), `HOST` (dev `0.0.0.0`, prod `127.0.0.1`).
-- `AGENT_BOARD_DATA_DIR` (domyślnie `~/.agent-board`) — baza SQLite.
-- `AGENT_BOARD_YOLO` (domyślnie `true`) — tryb bez potwierdzeń agenta.
+## Configuration (env)
+- `PORT` (default 3001), `HOST` (dev `0.0.0.0`, prod `127.0.0.1`).
+- `AGENT_BOARD_DATA_DIR` (default `~/.agent-board`) — SQLite database directory.
+- `AGENT_BOARD_PROJECTS_DIR` (default `~/agent-board-projects`) — where new repos are created when a project is added without pointing at an existing one.
+- `AGENT_BOARD_YOLO` (default `true`) — skips agent confirmation prompts.

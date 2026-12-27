@@ -40,7 +40,7 @@ test("duża zmiana wymaga zgody właściciela, a nie agenta", async () => {
   await step();
   assert.equal(task("Przebudowa"), undefined);
   const kao = issue(n).comments[0];
-  assert.match(kao.body, /zgoda właściciela/);
+  assert.match(kao.body, /owner's approval/);
   // Agent powołuje się na komentarz KAO — to nie jest zgoda.
   script("Triage", { out: { ...TRIAGE_OK, size: "L", approval_comment_id: kao.id } });
   await good("POST", `/issues/${(await row(n)).id}/triage`, {});
@@ -85,7 +85,7 @@ test("komentarz w trakcie triage unieważnia wynik", async () => {
   comment(n, "Jednak ważne");
   await s;
   assert.ok(task("Wyścig"));
-  assert.ok(!issue(n).comments.some((c: any) => c.body.includes("Na razie nie trafia")));
+  assert.ok(!issue(n).comments.some((c: any) => c.body.includes("Not planned for now")));
 });
 
 test("obcy autor, usunięty task, zrealizuj mimo odmowy, stare issues", async () => {

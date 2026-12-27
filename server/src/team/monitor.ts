@@ -20,7 +20,7 @@ export function syncProject(projectId: string): Promise<void> {
   const p = doSync(projectId)
     .then(() => patch(projectId, { lastSyncAt: Date.now(), lastError: null }))
     .catch((e) => {
-      console.warn(`[team] synchronizacja ${projectId}: ${e.message}`);
+      console.warn(`[team] sync ${projectId}: ${e.message}`);
       patch(projectId, { lastError: e.message });
     })
     .then(() => void syncing.delete(projectId));
@@ -73,11 +73,11 @@ async function syncIssues(projectId: string, cwd: string, repo: string, since: s
   for (const row of db.select().from(githubIssues).where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"))).all()) {
     if (seen.has(row.number)) continue;
     if ((await github.viewIssue(cwd, repo, row.number)).state === "open") continue;
-    cycle.markIssueClosed(projectId, row.number, "Zamknięte na GitHubie");
-    cancelJobs(eq(agentJobs.issueId, row.id), "issue zamknięte");
+    cycle.markIssueClosed(projectId, row.number, "Closed on GitHub");
+    cancelJobs(eq(agentJobs.issueId, row.id), "issue closed");
     const t = row.taskId ? getTask(row.taskId) : undefined;
     if (t && t.autoState !== "closed") {
-      cancelJobs(eq(agentJobs.taskId, t.id), "issue zamknięte");
+      cancelJobs(eq(agentJobs.taskId, t.id), "issue closed");
       setState(t.id, "closed");
     }
   }

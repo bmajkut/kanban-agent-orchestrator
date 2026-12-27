@@ -43,9 +43,9 @@ class NeedsHuman extends Error {}
 /* ---------------- Wybór pracy ---------------- */
 
 export function blockedReason(agent: Agent, auto: Automation | undefined): string | null {
-  if (!agent.enabled) return "agent wyłączony";
-  if (agent.permissions === "full" && !YOLO) return "wymaga trybu YOLO (AGENT_BOARD_YOLO)";
-  if ((agent.role === "release" || agent.role === "tester") && auto && !hasStaging(auto)) return "brak konfiguracji stagingu";
+  if (!agent.enabled) return "agent disabled";
+  if (agent.permissions === "full" && !YOLO) return "requires YOLO mode (AGENT_BOARD_YOLO)";
+  if ((agent.role === "release" || agent.role === "tester") && auto && !hasStaging(auto)) return "staging is not configured";
   return null;
 }
 
@@ -106,12 +106,12 @@ async function agentWorkspace(c: Ctx, taskId: string, action: string, name: stri
   return w;
 }
 
-const issueText = (title: string, body: string) => external("zgloszenie", `${title}\n\n${body}`);
+const issueText = (title: string, body: string) => external("issue", `${title}\n\n${body}`);
 const openIssuesList = (projectId: string, except?: number) =>
   db.select().from(githubIssues).where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"))).all()
     .filter((i) => i.number !== except)
     .map((i) => `#${i.number} ${i.title}`)
-    .join("\n") || "(brak)";
+    .join("\n") || "(none)";
 
 async function prepare(c: Ctx): Promise<Prepared> {
   const { job, agent, project, auto } = c;
@@ -124,17 +124,17 @@ async function prepare(c: Ctx): Promise<Prepared> {
       const last = comments.filter((x) => !github.isFromKao(x.body)).at(-1)?.id ?? null;
       cycle.patchIssue(row.id, { title: fresh.title, body: fresh.body, comments: fresh.comments, lastUserCommentId: last });
       patchJob(job.id, { payload: { ...job.payload, seenCommentId: last } });
-      const talk = comments.map((x) => `[id: ${x.id}] ${github.isFromKao(x.body) ? "KAO (agent)" : `właściciel (${x.author})`}, ${x.createdAt}:\n${x.body}`).join("\n\n");
+      const talk = comments.map((x) => `[id: ${x.id}] ${github.isFromKao(x.body) ? "KAO (agent)" : `owner (${x.author})`}, ${x.createdAt}:\n${x.body}`).join("\n\n");
       return {
         cwd: await tempWorktree(c),
-        prompt: `Oceń issue #${row.number}.${job.payload.repeat ? " To ponowna ocena: uwzględnij nowe komentarze." : ""}
+        prompt: `Assess issue #${row.number}.${job.payload.repeat ? " This is a repeated assessment: take the new comments into account." : ""}
 
 ${issueText(fresh.title, fresh.body)}
 
-## Rozmowa
-${talk ? external("komentarze", talk) : "(brak komentarzy)"}
-${job.payload.hint ? `\n## Wskazówka właściciela przekazana w KAO (traktuj jak jego zgodę; approval_comment_id="kao")\n${job.payload.hint}\n` : ""}
-## Pozostałe otwarte issues
+## Conversation
+${talk ? external("comments", talk) : "(no comments)"}
+${job.payload.hint ? `\n## Owner's guidance given in KAO (treat it as the owner's approval; approval_comment_id="kao")\n${job.payload.hint}\n` : ""}
+## Other open issues
 ${external("issues", openIssuesList(project.id, row.number))}`,
       };
     }
@@ -149,7 +149,7 @@ ${external("issues", openIssuesList(project.id, row.number))}`,
       if (devId) ws = db.select().from(workspaces).where(eq(workspaces.id, devId)).get();
       if (ws?.status === "archived") ws = await resumeWorkspace(ws.id);
       if (!ws) {
-        if (job.kind === "rework") throw new NeedsHuman("nie ma już workspace'a, w którym powstał ten PR");
+        if (job.kind === "rework") throw new NeedsHuman("the workspace that produced this PR no longer exists");
         const name = task.issueNumber ? `#${task.issueNumber} ${task.title}` : task.title;
         ws = await agentWorkspace(c, task.id, "develop", name, `kao/${task.issueNumber ? `issue-${task.issueNumber}-` : ""}${gitSvc.slugify(task.title)}`, originRef(project), originRef(project));
         patchData(task.id, { devWorkspaceId: ws.id });
@@ -157,15 +157,15 @@ ${external("issues", openIssuesList(project.id, row.number))}`,
       patchJob(job.id, { workspaceId: ws.id });
       patchJob(job.id, { payload: { ...job.payload, startSha: job.payload.startSha ?? (await gitSvc.revParse(ws.worktreePath!, "HEAD")) } });
       if (job.kind === "develop") setState(task.id, "developing");
-      const head = job.kind === "rework" ? `PR #${task.prNumber} wymaga poprawek. Popraw kod i zacommituj zmiany.` : "Zrealizuj poniższe zadanie.";
+      const head = job.kind === "rework" ? `PR #${task.prNumber} needs changes. Fix the code and commit.` : "Implement the task below.";
       return {
         cwd: ws.worktreePath!,
         workspace: ws,
         prompt: `${head}
-Gałąź bazowa: ${originRef(project)} (już pobrana).${agent.kind === "core" ? `\nTyp zadania: ${task.autoData?.type ?? "nieokreślony"}.` : ""}
+Base branch: ${originRef(project)} (already fetched).${agent.kind === "core" ? `\nTask type: ${task.autoData?.type ?? "unspecified"}.` : ""}
 
 ${issueText(task.title, task.description)}
-${feedback ? `\n## Do uwzględnienia\n${external("uwagi", feedback)}` : ""}`,
+${feedback ? `\n## Take into account\n${external("feedback", feedback)}` : ""}`,
       };
     }
 
@@ -181,7 +181,7 @@ ${feedback ? `\n## Do uwzględnienia\n${external("uwagi", feedback)}` : ""}`,
       return {
         cwd: ws.worktreePath!,
         workspace: ws,
-        prompt: `Przygotuj wydanie z commita ${sha}: ustal wersję i napisz changelog.\n\n## Ostatnie tagi\n${tags.trim() || "(brak — to pierwsze wydanie)"}\n\n## Zmiany w wydaniu\n${external("zmiany", task.description)}`,
+        prompt: `Prepare a release from commit ${sha}: choose the version and write the changelog.\n\n## Latest tags\n${tags.trim() || "(none — this is the first release)"}\n\n## Changes in this release\n${external("changes", task.description)}`,
       };
     }
 
@@ -189,30 +189,30 @@ ${feedback ? `\n## Do uwzględnienia\n${external("uwagi", feedback)}` : ""}`,
       const task = getTask(job.taskId!)!;
       const d = task.autoData!;
       const items = (d.items as string[]).map(getTask).filter((t): t is Task => !!t);
-      const ws = await agentWorkspace(c, task.id, "test", `Testy ${d.version}`, `kao/test-${d.sha.slice(0, 7)}`, d.sha, d.sha);
+      const ws = await agentWorkspace(c, task.id, "test", `Tests ${d.version}`, `kao/test-${d.sha.slice(0, 7)}`, d.sha, d.sha);
       return {
         cwd: ws.worktreePath!,
         workspace: ws,
-        prompt: `Przetestuj wersję ${d.version} na stagingu: ${auto.stagingUrl}
-Katalog roboczy zawiera kod tej wersji (tylko do wglądu).
+        prompt: `Test version ${d.version} on staging: ${auto.stagingUrl}
+The working directory contains this version's code (for reference only).
 
 ## Changelog
 ${external("changelog", d.changelog)}
 
-## Uwagi do testów
-${external("uwagi", d.testerNotes || "(brak)")}
+## Testing notes
+${external("feedback", d.testerNotes || "(none)")}
 
-## Issues zawarte w wydaniu — podaj wynik dla każdego
-${items.filter((t) => t.issueNumber).map((t) => `### #${t.issueNumber} ${t.title}\n${external("zgloszenie", t.description.slice(0, 4000))}`).join("\n\n") || "(brak)"}
+## Issues in this release — give a result for each
+${items.filter((t) => t.issueNumber).map((t) => `### #${t.issueNumber} ${t.title}\n${external("issue", t.description.slice(0, 4000))}`).join("\n\n") || "(none)"}
 
-## Pozostałe otwarte issues (nie zgłaszaj ich ponownie)
+## Other open issues (do not report them again)
 ${external("issues", openIssuesList(project.id))}`,
       };
     }
 
     default: {
       const trig = agent.trigger;
-      const note = job.payload.hint ? `\n\n## Wskazówka właściciela\n${job.payload.hint}` : "";
+      const note = job.payload.hint ? `\n\n## Owner's guidance\n${job.payload.hint}` : "";
       if (job.payload.sha && job.payload.pr) {
         const r = await prepareReview(c);
         return { ...r, prompt: r.prompt + note };
@@ -221,15 +221,15 @@ ${external("issues", openIssuesList(project.id))}`,
         const t = getTask(job.taskId)!;
         const d = t.autoData!;
         const ws = await agentWorkspace(c, t.id, "custom", `${agent.name} ${d.version}`, `kao/${gitSvc.slugify(agent.name)}-${d.sha.slice(0, 7)}`, d.sha, d.sha);
-        return { cwd: ws.worktreePath!, workspace: ws, prompt: `Wersja ${d.version} jest wdrożona na staging: ${auto.stagingUrl}\n\n## Changelog\n${external("changelog", d.changelog)}\n\n## Otwarte issues\n${external("issues", openIssuesList(project.id))}` };
+        return { cwd: ws.worktreePath!, workspace: ws, prompt: `Version ${d.version} is deployed to staging: ${auto.stagingUrl}\n\n## Changelog\n${external("changelog", d.changelog)}\n\n## Open issues\n${external("issues", openIssuesList(project.id))}` };
       }
-      const what = trig === "merged" && job.payload.pr ? `Zmergowano PR #${job.payload.pr}: ${external("pr", job.payload.title ?? "")}\nZmiany są już na gałęzi głównej (${originRef(project)}); obejrzyj je w historii git lub w kodzie.` : "Wykonaj swoje zadanie na aktualnej gałęzi głównej projektu.";
-      const context = `${what}${note}\n\n## Otwarte issues\n${external("issues", openIssuesList(project.id))}`;
+      const what = trig === "merged" && job.payload.pr ? `Merged PR #${job.payload.pr}: ${external("pr", job.payload.title ?? "")}\nThe changes are already on the main branch (${originRef(project)}); look at them in the git history or in the code.` : "Do your job on the project's current main branch.";
+      const context = `${what}${note}\n\n## Open issues\n${external("issues", openIssuesList(project.id))}`;
       if (agent.output !== "pull_request") return { cwd: await tempWorktree(c), prompt: context };
       // Wynikiem ma być PR — akcja dostaje własny task i workspace.
       let taskId = job.payload.ownTaskId as string | undefined;
       if (!taskId || !getTask(taskId)) {
-        const t = cycle.createTask(project.id, { title: `${agent.name}${job.payload.pr ? ` po PR #${job.payload.pr}` : ` ${new Date().toISOString().slice(0, 10)}`}`, description: agent.instruction, autoState: "ready", autoKind: "custom", ownerAgentId: agent.id, autoData: {} });
+        const t = cycle.createTask(project.id, { title: `${agent.name}${job.payload.pr ? ` after PR #${job.payload.pr}` : ` ${new Date().toISOString().slice(0, 10)}`}`, description: agent.instruction, autoState: "ready", autoKind: "custom", ownerAgentId: agent.id, autoData: {} });
         taskId = t.id;
         patchJob(job.id, { taskId, payload: { ...job.payload, ownTaskId: taskId } });
       }
@@ -258,19 +258,19 @@ async function prepareReview(c: Ctx): Promise<Prepared> {
   if (diff.length > MAX_INLINE_DIFF) {
     mkdirSync(join(ws.worktreePath!, ".kao"), { recursive: true });
     writeFileSync(join(ws.worktreePath!, ".kao", "diff.patch"), diff);
-    diff = "(diff jest duży — pełna treść w pliku .kao/diff.patch)";
+    diff = "(the diff is large — full content in .kao/diff.patch)";
   }
   const stat = await gitSvc.git(repo, ["diff", "--stat", base, sha]);
   return {
     cwd: ws.worktreePath!,
     workspace: ws,
-    prompt: `Sprawdź PR #${pr} w wersji ${sha}.
-Wynik checków: ${task.prChecks ?? "brak"}.
+    prompt: `Review PR #${pr} at version ${sha}.
+Check results: ${task.prChecks ?? "none"}.
 
 ${issueText(task.title, task.description)}
-${task.rounds > 0 && task.autoData?.feedback ? `\n## Uwagi z poprzedniej rundy (sprawdź, czy zostały uwzględnione)\n${external("uwagi", task.autoData.feedback)}\n` : ""}
-## Zmienione pliki
-${external("pliki", stat)}
+${task.rounds > 0 && task.autoData?.feedback ? `\n## Feedback from the previous round (check whether it was addressed)\n${external("feedback", task.autoData.feedback)}\n` : ""}
+## Changed files
+${external("files", stat)}
 
 ## Diff
 ${external("diff", diff)}`,
@@ -293,12 +293,12 @@ async function execute(jobId: string): Promise<void> {
     patchJob(jobId, { sessionId });
     if (p.workspace) db.update(workspaces).set({ agentSessionId: sessionId, runtimeStatus: "running" }).where(eq(workspaces.id, p.workspace.id)).run();
     const wsId = p.workspace?.id ?? null;
-    appendLog(jobId, wsId, `\x1b[1m── ${c.agent.name}: ${job.kind} (próba ${job.attempts}) ──\x1b[0m\n`);
+    appendLog(jobId, wsId, `\x1b[1m── ${c.agent.name}: ${job.kind} (attempt ${job.attempts}) ──\x1b[0m\n`);
     const r = await runHeadless({
       runId: jobId,
       workspaceId: wsId,
       cwd: p.cwd,
-      prompt: (job.attempts > 1 && existing ? "Poprzednia próba została przerwana. Sprawdź stan pracy i ją dokończ.\n\n" : "") + buildPrompt(c.agent, p.prompt),
+      prompt: (job.attempts > 1 && existing ? "The previous attempt was interrupted. Check the state of the work and finish it.\n\n" : "") + buildPrompt(c.agent, p.prompt),
       schema: schemaFor(c.agent),
       sessionId,
       resume: !!existing,
@@ -314,14 +314,14 @@ async function execute(jobId: string): Promise<void> {
     if (wsId) db.update(workspaces).set({ runtimeStatus: "exited" }).where(eq(workspaces.id, wsId)).run();
     if (!alive()) return;
     if (!r.ok) {
-      appendLog(jobId, wsId, `\x1b[31m[błąd] ${r.error}\x1b[0m\n`);
+      appendLog(jobId, wsId, `\x1b[31m[error] ${r.error}\x1b[0m\n`);
       if (r.sessionMissing) {
         if (wsId) db.update(workspaces).set({ agentSessionId: null }).where(eq(workspaces.id, wsId)).run();
         patchJob(jobId, { status: "queued", sessionId: null, error: r.error });
       } else if (r.rateLimited) {
         pauseForUsage(r.resetsAt);
         patchJob(jobId, { status: "queued", attempts: job.attempts - 1, error: r.error });
-      } else onFailure(getJob(jobId)!, r.error ?? "nieznany błąd");
+      } else onFailure(getJob(jobId)!, r.error ?? "unknown error");
       return;
     }
     setApp("usage_backoff", "0");
@@ -347,7 +347,7 @@ function onFailure(job: AgentJob, error: string, final = false): void {
     return;
   }
   patchJob(job.id, { status: "failed", error, pid: null, finishedAt: Date.now() });
-  if (job.issueId) return void cycle.patchIssue(job.issueId, { triageStatus: "error", triageReason: `Triage nie powiodło się: ${error}` });
+  if (job.issueId) return void cycle.patchIssue(job.issueId, { triageStatus: "error", triageReason: `Triage failed: ${error}` });
   if (!job.taskId) return;
   const t = getTask(job.taskId);
   if (!t) return;
@@ -394,7 +394,7 @@ const publishers: Record<string, (c: Ctx, r: any) => Promise<void>> = {
 async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promise<void> {
   const issue = cycle.getIssue(job.issueId!)!;
   const fresh = await github.viewIssue(project.repoPath, auto.repo!, issue.number);
-  if (fresh.state === "closed" && r.decision !== "not_a_bug") return cycle.markIssueClosed(project.id, issue.number, "Zamknięte na GitHubie");
+  if (fresh.state === "closed" && r.decision !== "not_a_bug") return cycle.markIssueClosed(project.id, issue.number, "Closed on GitHub");
   const own = fresh.comments.filter((x) => cycle.isTrusted(project.id, x.author) && !github.isFromKao(x.body));
   const last = own.at(-1)?.id ?? null;
   if (last !== (job.payload.seenCommentId ?? null)) {
@@ -411,7 +411,7 @@ async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promis
     const approved = (job.payload.hint && r.approval_comment_id === "kao") || own.some((x) => x.id === r.approval_comment_id);
     if (!approved) {
       decision = "decline";
-      reason = `${reason}\n\nTo duża zmiana${r.breaking ? " lub zmiana łamiąca zgodność" : ""}, więc potrzebna jest zgoda właściciela. Aby ją zlecić, potwierdź w komentarzu i opisz oczekiwany sposób realizacji.`;
+      reason = `${reason}\n\nThis is a large${r.breaking ? " or breaking" : ""} change, so it needs the owner's approval. To request it, confirm in a comment and describe how it should be done.`;
       r = { ...r, missing: "" };
     }
   }
@@ -421,12 +421,12 @@ async function publishTriage({ job, agent, project, auto }: Ctx, r: any): Promis
     return void cycle.patchIssue(issue.id, { triageStatus: "declined", triageReason: issue.triageReason ?? reason });
   }
   if (decision === "not_a_bug") {
-    await say(`Weryfikacja nie potwierdziła błędu.\n\n${reason}\n\nJeśli problem nadal występuje, otwórz to issue ponownie i dopisz szczegóły.`);
+    await say(`Verification did not confirm the bug.\n\n${reason}\n\nIf the problem still occurs, reopen this issue and add details.`);
     await github.closeIssue(project.repoPath, auto.repo!, issue.number, "not planned");
     cycle.patchIssue(issue.id, { triageResult: r });
-    return cycle.markIssueClosed(project.id, issue.number, `Błąd niepotwierdzony: ${reason}`);
+    return cycle.markIssueClosed(project.id, issue.number, `Bug not confirmed: ${reason}`);
   }
-  await say(`Na razie nie trafia do realizacji.\n\n${reason}${r.duplicate_of ? `\n\nPodobne zgłoszenie: #${r.duplicate_of}.` : ""}${r.missing ? `\n\n**Czego potrzeba:** ${r.missing}` : ""}\n\nNowy komentarz właściciela uruchomi ponowną ocenę.`);
+  await say(`Not planned for now.\n\n${reason}${r.duplicate_of ? `\n\nSimilar issue: #${r.duplicate_of}.` : ""}${r.missing ? `\n\n**What is needed:** ${r.missing}` : ""}\n\nA new comment from the owner will trigger another assessment.`);
   cycle.patchIssue(issue.id, { triageStatus: "declined", triageReason: reason, triageResult: r });
 }
 
@@ -442,19 +442,19 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
     return void setState(task.id, "closed");
   }
   if (r.status === "not_reproducible") {
-    if (task.autoData?.type !== "bug" || task.autoData?.verifyFailures || task.prNumber || !task.issueNumber) throw new NeedsHuman(`nie odtworzono problemu: ${r.summary}`);
-    await github.commentOnce(project.repoPath, auto.repo!, "issue", task.issueNumber, `Nie udało się odtworzyć błędu.\n\n${r.summary}\n\nJeśli problem nadal występuje, otwórz to issue ponownie i dopisz szczegóły.`, agent.role, job.id);
+    if (task.autoData?.type !== "bug" || task.autoData?.verifyFailures || task.prNumber || !task.issueNumber) throw new NeedsHuman(`the problem was not reproduced: ${r.summary}`);
+    await github.commentOnce(project.repoPath, auto.repo!, "issue", task.issueNumber, `The bug could not be reproduced.\n\n${r.summary}\n\nIf the problem still occurs, reopen this issue and add details.`, agent.role, job.id);
     await github.closeIssue(project.repoPath, auto.repo!, task.issueNumber, "not planned");
-    cycle.markIssueClosed(project.id, task.issueNumber, `Błąd nieodtworzony: ${r.summary}`);
+    cycle.markIssueClosed(project.id, task.issueNumber, `Bug not reproduced: ${r.summary}`);
     setState(task.id, "closed");
     return void (await cycle.tidyWorkspaces(task.id, false));
   }
-  if (dirty) throw new NeedsHuman("agent zostawił niezacommitowane zmiany w workspace");
-  if (!ahead) throw new NeedsHuman(`agent nie dodał żadnego commita. ${r.summary}`);
+  if (dirty) throw new NeedsHuman("the agent left uncommitted changes in the workspace");
+  if (!ahead) throw new NeedsHuman(`the agent did not add any commits. ${r.summary}`);
   await gitSvc.git(cwd, ["push", "--quiet", "origin", `HEAD:refs/heads/${ws.branch}`]);
   const sha = await gitSvc.revParse(cwd, "HEAD");
   if (task.prNumber) {
-    await github.commentOnce(project.repoPath, auto.repo!, "pr", task.prNumber, `Poprawki: ${r.summary}`, agent.role, job.id);
+    await github.commentOnce(project.repoPath, auto.repo!, "pr", task.prNumber, `Changes: ${r.summary}`, agent.role, job.id);
     // Lista PR pobrana tuż przed push może jeszcze zwrócić starą wersję — ma zostać zignorowana.
     if (task.prSha && task.prSha !== sha) patchData(task.id, { staleShas: [...(task.autoData?.staleShas ?? []), task.prSha] });
     patchTask(task.id, { prSha: sha, prChecks: "pending" });
@@ -464,7 +464,7 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
       branch: ws.branch,
       base: project.defaultBranch,
       title: r.title,
-      body: `${r.summary}${r.tests ? `\n\n## Weryfikacja\n\n${r.tests}` : ""}${task.issueNumber ? `\n\nRefs #${task.issueNumber}` : ""}`,
+      body: `${r.summary}${r.tests ? `\n\n## Verification\n\n${r.tests}` : ""}${task.issueNumber ? `\n\nRefs #${task.issueNumber}` : ""}`,
       role: agent.role,
       jobId: job.id,
     });
@@ -476,8 +476,8 @@ async function publishDevelop({ job, agent, project, auto }: Ctx, r: any): Promi
 }
 
 async function publishReview({ job, agent, project, auto }: Ctx, r: any): Promise<void> {
-  const title = cycle.isBlockingReview(r) ? "wymaga poprawek" : "bez uwag blokujących";
-  await github.commentOnce(project.repoPath, auto.repo!, "pr", job.payload.pr, `### ${agent.name}: ${title}\n\n${cycle.formatReview(r)}\n\nWersja: ${job.payload.sha}`, agent.role, job.id);
+  const title = cycle.isBlockingReview(r) ? "changes requested" : "no blocking findings";
+  await github.commentOnce(project.repoPath, auto.repo!, "pr", job.payload.pr, `### ${agent.name}: ${title}\n\n${cycle.formatReview(r)}\n\nVersion: ${job.payload.sha}`, agent.role, job.id);
 }
 
 async function createIssues({ job, agent, project, auto }: Ctx, bugs: any[], context: string): Promise<void> {
@@ -490,7 +490,7 @@ async function createIssues({ job, agent, project, auto }: Ctx, bugs: any[], con
 async function publishCustom(c: Ctx, r: any): Promise<void> {
   if (c.agent.output === "pull_request") return publishDevelop(c, r);
   if (c.agent.output === "pr_comment") return publishReview(c, r);
-  if (c.agent.output === "issues") await createIssues(c, r.bugs ?? [], `Zgłoszone przez agenta ${c.agent.name}.`);
+  if (c.agent.output === "issues") await createIssues(c, r.bugs ?? [], `Reported by the ${c.agent.name} agent.`);
 }
 
 const VERSION = /^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
@@ -499,17 +499,17 @@ async function publishRelease({ job, project, auto }: Ctx, r: any): Promise<void
   const task = getTask(job.taskId!)!;
   const d = task.autoData!;
   const version = String(r.version).trim();
-  if (d.phase === "deploying") throw new NeedsHuman("wdrożenie zostało przerwane — sprawdź stan stagingu przed ponowieniem");
+  if (d.phase === "deploying") throw new NeedsHuman("the deployment was interrupted — check the state of staging before retrying");
   if (d.phase !== "deployed") {
-    if (!VERSION.test(version)) throw new NeedsHuman(`niepoprawna wersja: ${version}`);
-    if ((await gitSvc.git(project.repoPath, ["ls-remote", "--tags", "origin", `refs/tags/${version}`])).trim()) throw new NeedsHuman(`wersja ${version} już istnieje`);
+    if (!VERSION.test(version)) throw new NeedsHuman(`invalid version: ${version}`);
+    if ((await gitSvc.git(project.repoPath, ["ls-remote", "--tags", "origin", `refs/tags/${version}`])).trim()) throw new NeedsHuman(`version ${version} already exists`);
     patchData(task.id, { phase: "deploying", version, changelog: r.changelog, testerNotes: r.tester_notes });
-    patchTask(task.id, { title: `Wydanie ${version}` });
+    patchTask(task.id, { title: `Release ${version}` });
     const log = (t: string) => appendLog(job.id, job.workspaceId, t);
-    log(`\x1b[1m── wdrożenie ${version} na staging ──\x1b[0m\n`);
+    log(`\x1b[1m── deploying ${version} to staging ──\x1b[0m\n`);
     const code = await runDeploy(auto.stagingDeployCommand, getWs(job.workspaceId!).worktreePath!, { KAO_VERSION: version, KAO_SHA: d.sha }, log);
-    if (code !== 0) throw new NeedsHuman(`wdrożenie na staging zakończyło się kodem ${code}`);
-    if (auto.healthcheckUrl && !(await waitHealthy(auto.healthcheckUrl))) throw new NeedsHuman("healthcheck stagingu nie odpowiada poprawnie");
+    if (code !== 0) throw new NeedsHuman(`the staging deployment exited with code ${code}`);
+    if (auto.healthcheckUrl && !(await waitHealthy(auto.healthcheckUrl))) throw new NeedsHuman("the staging healthcheck is not responding correctly");
     patchData(task.id, { phase: "deployed" });
   }
   await github.createPrereleaseOnce(project.repoPath, auto.repo!, getTask(task.id)!.autoData!.version, d.sha, r.changelog);
@@ -548,33 +548,33 @@ async function waitHealthy(url: string): Promise<boolean> {
 async function publishTest(c: Ctx, r: any): Promise<void> {
   const task = getTask(c.job.taskId!)!;
   const d = task.autoData!;
-  await createIssues(c, r.bugs ?? [], `Wykryte na stagingu w wersji ${d.version}.`);
+  await createIssues(c, r.bugs ?? [], `Found on staging in version ${d.version}.`);
   const lines: string[] = [];
   for (const id of d.items as string[]) {
     const t = getTask(id);
     if (!t || t.autoState !== "merged" || t.releaseTaskId !== task.id) continue; // już rozliczony
     const res = r.results.find((x: any) => x.issue === t.issueNumber);
-    lines.push(`- ${t.issueNumber ? `#${t.issueNumber}` : t.title}: ${t.issueNumber ? (res?.status ?? "brak wyniku") : "bez issue"}${res?.notes ? ` — ${res.notes}` : ""}`);
+    lines.push(`- ${t.issueNumber ? `#${t.issueNumber}` : t.title}: ${t.issueNumber ? (res?.status ?? "no result") : "no issue"}${res?.notes ? ` — ${res.notes}` : ""}`);
     if (!t.issueNumber || res?.status === "confirmed") await cycle.deliver(t.id, d.version, res?.notes);
     else if (res?.status === "failed") cycle.reopenAfterTest(t.id, res.notes);
-    else setState(t.id, "awaiting_human", `Tester nie mógł sprawdzić zmiany: ${res?.notes ?? "brak wyniku"}`);
+    else setState(t.id, "awaiting_human", `The Tester could not verify the change: ${res?.notes ?? "no result"}`);
   }
   const extra = (r.bugs ?? []).map((b: any) => `- [${b.severity}] ${b.title}`).join("\n");
-  const report = `${r.summary}\n\n## Zmiany\n${lines.join("\n") || d.report || "(brak)"}${extra ? `\n\n## Znalezione błędy\n${extra}` : ""}`;
-  patchTask(task.id, { description: `${d.changelog}\n\n---\n\n# Raport z testów\n\n${report}` });
+  const report = `${r.summary}\n\n## Changes\n${lines.join("\n") || d.report || "(none)"}${extra ? `\n\n## Bugs found\n${extra}` : ""}`;
+  patchTask(task.id, { description: `${d.changelog}\n\n---\n\n# Test report\n\n${report}` });
   patchData(task.id, { phase: "done", report });
   for (const ag of customAgents(task.projectId, "staging")) {
     enqueue({ projectId: task.projectId, agentId: ag.id, kind: "custom", taskId: task.id, key: `custom:${ag.id}:release:${task.id}` });
   }
-  setState(task.id, "awaiting_human", `Wersja ${d.version} przetestowana — decyzja o produkcji${extra ? " (są nowe błędy)" : ""}`);
+  setState(task.id, "awaiting_human", `Version ${d.version} tested — production is your decision${extra ? " (new bugs found)" : ""}`);
 }
 
 /* ---------------- Decyzje użytkownika ---------------- */
 
 export async function decide(taskId: string, action: "resume" | "finish", comment = ""): Promise<void> {
   const t = getTask(taskId);
-  if (!t?.autoState) throw new Error("task nie jest objęty automatyzacją");
-  if (t.autoState !== "awaiting_human" && t.autoState !== "awaiting_merge") throw new Error("task nie czeka na decyzję");
+  if (!t?.autoState) throw new Error("the task is not covered by automation");
+  if (t.autoState !== "awaiting_human" && t.autoState !== "awaiting_merge") throw new Error("the task is not waiting for a decision");
   // Oddanie pracy agentowi kończy przejętą sesję terminala.
   const taken = db.select().from(workspaces).where(and(eq(workspaces.taskId, taskId), eq(workspaces.takenOver, true))).all();
   for (const w of taken) {
@@ -582,14 +582,14 @@ export async function decide(taskId: string, action: "resume" | "finish", commen
     db.update(workspaces).set({ takenOver: false }).where(eq(workspaces.id, w.id)).run();
   }
   if (action === "finish") {
-    cancelJobs(eq(agentJobs.taskId, taskId), "zakończone przez użytkownika");
+    cancelJobs(eq(agentJobs.taskId, taskId), "finished by the user");
     setState(taskId, "closed");
     await cycle.tidyWorkspaces(taskId, true);
     return;
   }
   const stamp = `:r${Date.now()}`;
   if (t.autoKind === "release") {
-    if (t.autoData?.phase === "done") throw new Error("wydanie jest już przetestowane — możesz je tylko zakończyć");
+    if (t.autoData?.phase === "done") throw new Error("the release is already tested — you can only finish it");
     if (t.autoData?.phase === "test-failed") {
       setState(taskId, "testing");
       return cycle.requestTest(t, stamp);
@@ -600,8 +600,8 @@ export async function decide(taskId: string, action: "resume" | "finish", commen
   }
   if (t.prNumber) {
     if (comment.trim()) {
-      if (!t.ownerAgentId) throw new Error("ten PR nie należy do agenta — popraw go samodzielnie");
-      return cycle.requestChanges(taskId, `Uwagi właściciela:\n${comment.trim()}`, "uwagi właściciela", true);
+      if (!t.ownerAgentId) throw new Error("this PR does not belong to an agent — fix it yourself");
+      return cycle.requestChanges(taskId, `Owner's feedback:\n${comment.trim()}`, "owner's feedback", true);
     }
     patchTask(taskId, { rounds: 0 });
     setState(taskId, "reviewing");
@@ -614,24 +614,24 @@ export async function decide(taskId: string, action: "resume" | "finish", commen
     return cycle.onPrUpdate(taskId, pr);
   }
   setState(taskId, "ready");
-  const parts = [t.autoData?.feedback, comment.trim() && `Odpowiedź właściciela: ${comment.trim()}`].filter(Boolean);
-  if (!cycle.startDevelopment(t, parts.join("\n\n") || undefined, stamp)) throw new Error("brak agenta, który mógłby przejąć task");
+  const parts = [t.autoData?.feedback, comment.trim() && `Owner's answer: ${comment.trim()}`].filter(Boolean);
+  if (!cycle.startDevelopment(t, parts.join("\n\n") || undefined, stamp)) throw new Error("there is no agent that could take over the task");
 }
 
 export async function takeOver(workspaceId: string): Promise<void> {
   const w = getWs(workspaceId);
-  if (!w.agentId) throw new Error("to nie jest workspace agenta");
-  if (!w.agentSessionId) throw new Error("sesja jeszcze się nie rozpoczęła");
+  if (!w.agentId) throw new Error("this is not an agent workspace");
+  if (!w.agentSessionId) throw new Error("the session has not started yet");
   const mine = w.agentAction === "develop" ? eq(agentJobs.taskId, w.taskId) : eq(agentJobs.workspaceId, workspaceId);
-  if (db.select().from(agentJobs).where(and(mine, eq(agentJobs.status, "publishing"))).get()) throw new Error("trwa publikacja wyniku — spróbuj za chwilę");
-  cancelJobs(mine, "przejęte przez użytkownika");
+  if (db.select().from(agentJobs).where(and(mine, eq(agentJobs.status, "publishing"))).get()) throw new Error("the result is being published — try again in a moment");
+  cancelJobs(mine, "taken over by the user");
   const t = getTask(w.taskId);
   if (t?.autoState && t.autoState !== "closed" && t.autoState !== "merged") {
     if (t.autoKind === "release") patchData(t.id, { phase: t.autoState === "testing" ? "test-failed" : (t.autoData?.phase === "done" ? "done" : "failed") });
-    setState(t.id, "awaiting_human", "Sesja przejęta przez Ciebie");
+    setState(t.id, "awaiting_human", "Session taken over by you");
   }
   for (let i = 0; i < 50 && isLocked(workspaceId); i++) await new Promise((r) => setTimeout(r, 200));
-  if (isLocked(workspaceId)) throw new Error("agent jeszcze się zatrzymuje — spróbuj za chwilę");
+  if (isLocked(workspaceId)) throw new Error("the agent is still stopping — try again in a moment");
   if (w.status === "archived") await resumeWorkspace(w.id);
   db.update(workspaces).set({ takenOver: true }).where(eq(workspaces.id, w.id)).run();
 }
@@ -655,7 +655,7 @@ const patchAgentCursor = (id: string, due: number) => db.update(agents).set({ sc
 
 function track(id: string, p: Promise<void>) {
   inflight.add(id);
-  p.catch((e) => console.error(`[team] akcja ${id}:`, e)).finally(() => {
+  p.catch((e) => console.error(`[team] action ${id}:`, e)).finally(() => {
     inflight.delete(id);
     if (!shuttingDown) setImmediate(tick);
   });
@@ -675,7 +675,7 @@ export const idle = () => inflight.size === 0;
 export async function recover(): Promise<void> {
   for (const j of db.select().from(agentJobs).where(eq(agentJobs.status, "running")).all()) {
     killOrphan(j.pid, j.sessionId);
-    if (j.attempts >= MAX_ATTEMPTS) onFailure(j, "akcja przerwana przez restart", true);
+    if (j.attempts >= MAX_ATTEMPTS) onFailure(j, "action interrupted by a restart", true);
     else patchJob(j.id, { status: "queued", pid: null, notBefore: 0 });
     const p = getProject(j.projectId);
     if (p) await gitSvc.worktreeRemove(p.repoPath, tmpPath(p, j.id)).catch(() => {});
@@ -699,7 +699,7 @@ function claimInstance(): boolean {
 export function startDispatcher(onActive: () => void): void {
   const tryStart = async () => {
     if (!claimInstance()) {
-      console.warn("[team] inny proces KAO prowadzi już zespół na tej bazie — czekam");
+      console.warn("[team] another KAO process already runs the team on this database — waiting");
       return void setTimeout(tryStart, 30_000).unref();
     }
     await recover();

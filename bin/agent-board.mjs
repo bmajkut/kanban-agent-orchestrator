@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Wejście dla `npx agent-board` / globalnej instalacji: startuje serwer (serwuje zbudowany frontend + API + WS).
+// Entry point for `npx agent-board` / a global install: starts the server (serves the built frontend + API + WS).
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

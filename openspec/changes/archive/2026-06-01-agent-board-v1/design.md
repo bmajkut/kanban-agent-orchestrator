@@ -1,53 +1,53 @@
 ## Context
 
-`agent-board` to greenfield’owy, lokalny orchestrator sesji agentów AI nad gitem — alternatywa dla zamkniętego vibe-kanban, skrojona pod Claude Code. Aplikacja działa jako jeden lokalny serwer uruchamiany `npx agent-board`, otwierający UI w przeglądarce. Pracuje na istniejących repozytoriach git wskazanych przez `repo_path` projektu i tworzy izolowane worktree per workspace.
+`agent-board` is a greenfield, local orchestrator for AI agent sessions on top of git — an alternative to the now-defunct vibe-kanban, tailored to Claude Code. The application runs as a single local server started with `npx agent-board`, opening a UI in the browser. It works against existing git repositories pointed to by a project's `repo_path` and creates isolated worktrees per workspace.
 
-Najtrudniejsze technicznie elementy to: (a) żywy, interaktywny terminal agenta strumieniowany do przeglądarki oraz (b) niezawodne przechwycenie i wznawianie `session_id` Claude Code. Reszta (kanban, CRUD, diff, worktree) to sprawdzone rzemiosło.
+The technically hardest parts are: (a) a live, interactive agent terminal streamed to the browser, and (b) reliably capturing and resuming the Claude Code `session_id`. The rest (kanban, CRUD, diff, worktree) is well-trodden craft.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- Lokalny, jednoprocesowy serwer + UI w przeglądarce; zero zależności chmurowych.
-- Maksymalna automatyzacja: utworzenie workspace’a od razu tworzy worktree i sesję.
-- Żywa, interaktywna sesja Claude Code per workspace, z możliwością powrotu po `session_id`.
-- Wiele workspace’ów per task, każdy jako osobny worktree + osobna sesja.
-- Bufor logów terminala umożliwiający replay po reconnect/odświeżeniu.
-- Cykl życia workspace: active / archived (z odtworzeniem przy wznowieniu) / usunięcie.
+- A local, single-process server + browser UI; zero cloud dependencies.
+- Maximum automation: creating a workspace immediately creates the worktree and session.
+- A live, interactive Claude Code session per workspace, resumable by `session_id`.
+- Multiple workspaces per task, each as a separate worktree + separate session.
+- A terminal log buffer enabling replay on reconnect/refresh.
+- Workspace lifecycle: active / archived (recreated on resume) / deleted.
 
-**Non-Goals (świadomie poza v1):**
-- Merge/PR i operacje gita kierujące pracę z powrotem do repo — użytkownik realizuje je promptami do agenta (`gh`). Aplikacja się w to nie wtrąca.
-- Setup scripts przy tworzeniu worktree, powiadomienia, dev server per workspace, wbudowana przeglądarka/QA.
-- Multi-agent (tylko Claude Code w v1), MCP, sub-taski, templates, załączniki, tryb zespołowy/chmura.
+**Non-Goals (deliberately out of scope for v1):**
+- Merge/PR and git operations that route work back into the repo — the user handles these via prompts to the agent (`gh`). The application doesn't get involved.
+- Setup scripts when creating a worktree, notifications, a dev server per workspace, a built-in browser/QA.
+- Multi-agent (Claude Code only in v1), MCP, subtasks, templates, attachments, team/cloud mode.
 
 ## Decisions
 
-### D1: Stack TypeScript full-stack
-Backend Node/Bun + Hono (HTTP) + `ws` (WebSocket), `node-pty` (PTY), SQLite przez Drizzle + `better-sqlite3`. Frontend React + Vite + `@xterm/xterm` + Tailwind. **Dlaczego:** jeden język end-to-end, idealne dopasowanie `node-pty`/`xterm`, najszybsza budowa. **Alternatywy:** Rust + React (jak vibe-kanban) — wydajniejsze, single binary, ale wolniejszy development; Tauri/Electron — odrzucone na rzecz prostszego modelu „lokalny serwer + przeglądarka".
+### D1: TypeScript full-stack
+Backend Node/Bun + Hono (HTTP) + `ws` (WebSocket), `node-pty` (PTY), SQLite via Drizzle + `better-sqlite3`. Frontend React + Vite + `@xterm/xterm` + Tailwind. **Why:** one language end-to-end, a perfect fit for `node-pty`/`xterm`, fastest to build. **Alternatives:** Rust + React (like vibe-kanban) — more performant, single binary, but slower development; Tauri/Electron — rejected in favor of the simpler "local server + browser" model.
 
-### D2: session_id na workspace, nie na tasku
-`agent_session_id` jest polem workspace’a. Task „pamięta sesje" przez agregację swoich workspace’ów (jeden może być `is_primary`). **Dlaczego:** sesja Claude jest przywiązana do katalogu roboczego (worktree), a task ma wiele worktree → przypisanie sesji do taska byłoby niespójne. **Alternatywa:** session_id na tasku — odrzucona jako sprzeczna z „wiele workspace per task".
+### D2: session_id on the workspace, not the task
+`agent_session_id` is a workspace field. A task "remembers sessions" by aggregating its workspaces (one of which may be `is_primary`). **Why:** a Claude session is tied to the working directory (worktree), and a task has multiple worktrees → assigning the session to the task would be inconsistent. **Alternative:** session_id on the task — rejected as inconsistent with "multiple workspaces per task".
 
-### D3: session_id generowany po stronie aplikacji (`--session-id`)  ✅ ZWERYFIKOWANE (Faza 0)
-Aplikacja generuje UUID przed startem sesji i przekazuje go do Claude Code przez flagę `--session-id <uuid>`; wznawia przez `--resume <uuid>`. **Nie ma potrzeby obserwacji `~/.claude/projects/`.** Spike (Faza 0) potwierdził empirycznie:
-- `claude -p --session-id <uuid> --output-format json` zwraca dokładnie ten `session_id` i tworzy `<uuid>.jsonl`.
-- `claude -p --resume <uuid>` w tym samym katalogu odtwarza pełny kontekst rozmowy.
-- **`--resume` jest związane z katalogiem roboczym** — uruchomione z innego `cwd` zwraca „No conversation found with session ID". Katalog sesji to `cwd` ze slashami zamienionymi na myślniki (`~/.claude/projects/-home-bartosz-...`).
+### D3: session_id generated by the application (`--session-id`)  ✅ VERIFIED (Phase 0)
+The application generates a UUID before starting a session and passes it to Claude Code via the `--session-id <uuid>` flag; it resumes via `--resume <uuid>`. **No need to watch `~/.claude/projects/`.** The Phase 0 spike empirically confirmed:
+- `claude -p --session-id <uuid> --output-format json` returns exactly that `session_id` and creates `<uuid>.jsonl`.
+- `claude -p --resume <uuid>` in the same directory restores the full conversation context.
+- **`--resume` is tied to the working directory** — run from a different `cwd` it returns "No conversation found with session ID". The session directory is `cwd` with slashes replaced by dashes (`~/.claude/projects/-home-username-project-...`).
 
-**Dlaczego:** deterministyczne, eliminuje cały ryzykowny mechanizm przechwytywania ID. **Alternatywa (odrzucona):** obserwacja katalogu i parsowanie najnowszego `*.jsonl` — zbędna złożoność i wyścig.
+**Why:** deterministic, eliminates the entire risky ID-capture mechanism. **Alternative (rejected):** watching the directory and parsing the newest `*.jsonl` — unnecessary complexity and a race condition.
 
-### D4: PTY bridge z buforem logów
-`AgentRunner` trzyma uchwyt PTY per workspace. `pty.onData` → (1) zapis do bufora `terminal_logs`, (2) broadcast po WebSocket do podłączonych klientów. Wejście klienta i `resize` → `pty.write` / `pty.resize`. Przy podłączeniu klient najpierw dostaje replay z bufora, potem strumień na żywo. **Dlaczego:** rozwiązuje pusty ekran po reconnect/odświeżeniu. **Trade-off:** bufor rośnie — ograniczany rozmiarem/rotacją (patrz Risks).
+### D4: PTY bridge with a log buffer
+`AgentRunner` holds a PTY handle per workspace. `pty.onData` → (1) write to the `terminal_logs` buffer, (2) broadcast over WebSocket to connected clients. Client input and `resize` → `pty.write` / `pty.resize`. On connect, the client first gets a replay from the buffer, then the live stream. **Why:** solves the blank-screen-on-reconnect/refresh problem. **Trade-off:** the buffer grows — bounded by size/rotation (see Risks).
 
-### D5: Cykl życia workspace — archiwizuj / wznów (B) / usuń
-- **Archiwizuj:** `git worktree remove`, status `archived`, `worktree_path = null`, zachowanie `terminal_logs` i pliku sesji Claude; gałąź nietknięta.
-- **Wznów (decyzja B):** automatyczne odtworzenie worktree na tej samej gałęzi (`git worktree add <path> <branch>`), status `active`, `claude --resume <agent_session_id>`.
-- **Usuń:** `git worktree remove`, kasowanie `terminal_logs` i pliku sesji `.jsonl`, usunięcie rekordu, pytanie o usunięcie gałęzi (`git branch -d`, z opcją wymuszenia `-D`).
-**Dlaczego B:** spójne z filozofią maksymalnej automatyzacji — powrót do uśpionej sesji jednym kliknięciem.
+### D5: Workspace lifecycle — archive / resume (B) / delete
+- **Archive:** `git worktree remove`, status `archived`, `worktree_path = null`, keep `terminal_logs` and the Claude session file; branch untouched.
+- **Resume (decision B):** automatically recreate the worktree on the same branch (`git worktree add <path> <branch>`), status `active`, `claude --resume <agent_session_id>`.
+- **Delete:** `git worktree remove`, delete `terminal_logs` and the `.jsonl` session file, delete the record, ask about deleting the branch (`git branch -d`, with an option to force `-D`).
+**Why B:** consistent with the maximum-automation philosophy — return to a dormant session with one click.
 
-### D6: Dwie osie stanu
-`tasks.stage_id` (pozycja w workflow kanban, sterowana przez użytkownika) jest niezależne od `workspaces.runtime_status` (`idle|running|waiting-for-input|exited`, sterowane przez proces agenta). Brak automatycznego przesuwania kart na podstawie stanu agenta w v1.
+### D6: Two independent state axes
+`tasks.stage_id` (position in the kanban workflow, user-controlled) is independent of `workspaces.runtime_status` (`idle|running|waiting-for-input|exited`, controlled by the agent process). No automatic card movement based on agent state in v1.
 
-### D7: Model danych (SQLite / Drizzle)
+### D7: Data model (SQLite / Drizzle)
 ```
 projects(id, name, repo_path, default_branch, created_at)
 stages(id, project_id, name, position)
@@ -58,30 +58,30 @@ workspaces(id, task_id, name, branch, worktree_path, base_branch,
 terminal_logs(id, workspace_id, chunk, ts)
 ```
 
-### D8: Worktree na dysku i nazewnictwo gałęzi
-Worktree tworzone w `<repo>/.worktrees/<branch>`. Nazwa gałęzi generowana z tytułu taska/nazwy workspace’a (slug), z zapewnieniem unikalności (sufiks przy kolizji). Gałąź bazowa = `base_branch` workspace’a (domyślnie `default_branch` projektu).
+### D8: Worktree location on disk and branch naming
+Worktrees are created under `<repo>/.worktrees/<branch>`. The branch name is generated from the task title/workspace name (slug), with uniqueness guaranteed (suffix on collision). The base branch = the workspace's `base_branch` (defaults to the project's `default_branch`).
 
-### D10: Tryb YOLO (bez potwierdzeń) — jak vibe-kanban
-Sesje agenta startują z `--dangerously-skip-permissions` (auto-trust katalogu + akceptacja wszystkich narzędzi), domyślnie włączone; wyłączane przez `AGENT_BOARD_YOLO=false`. **Dlaczego:** workflow vibe-kanban zakładał pracę bez potwierdzania każdego ruchu; pełna automatyzacja. **Trade-off:** agent działa bez bramek bezpieczeństwa w obrębie worktree — akceptowalne, bo worktree jest izolowany, a wyjście do repo (merge/PR) i tak kontroluje użytkownik. Dotyczy nowej sesji i `--resume`. Dodatkowo: opis taska jest seedowany jako pozycyjny pierwszy prompt nowej sesji (`claude --session-id <uuid> "<opis>"`).
+### D10: YOLO mode (no confirmations) — like vibe-kanban
+Agent sessions start with `--dangerously-skip-permissions` (auto-trust the directory + accept all tools), enabled by default; disabled via `AGENT_BOARD_YOLO=false`. **Why:** the vibe-kanban workflow assumed working without confirming every action; full automation. **Trade-off:** the agent runs without safety gates within the worktree — acceptable, since the worktree is isolated and the path back into the repo (merge/PR) is still controlled by the user. Applies to both a new session and `--resume`. Additionally: the task description is seeded as the positional first prompt of the new session (`claude --session-id <uuid> "<description>"`).
 
-### D9: UI wg awesome-design-md (klimat Linear)
-Na etapie budowy frontu wykorzystujemy `DESIGN.md` z `VoltAgent/awesome-design-md` (wariant zbliżony do Linear) jako wytyczną stylu (paleta, typografia, gęstość, komponenty). To decyzja stylistyczna, nie wymaganie behawioralne.
+### D9: UI following awesome-design-md (Linear-esque look)
+While building the frontend we use `DESIGN.md` from `VoltAgent/awesome-design-md` (a variant close to Linear) as a style guide (palette, typography, density, components). This is a styling decision, not a behavioral requirement.
 
 ## Risks / Trade-offs
 
-- **Niezawodność przechwycenia session_id (kluczowe ryzyko)** → Faza 0 jako spike przed budową reszty; jeśli obserwacja katalogu zawiedzie, fallback na tryb headless/parsowanie. Workspace bez ustalonego `session_id` jest jawnie oznaczany jako niewznawialny.
-- **Zależność od zewnętrznego CLI `claude`** (wersjonowanie, format `~/.claude/projects`, flagi `--resume`) → izolacja całej logiki w `AgentAdapter`/`AgentRunner`, aby zmiany CLI dotykały jednego miejsca; przygotowanie pod multi-agent w przyszłości.
-- **Rozrost bufora `terminal_logs`** → limit rozmiaru per workspace + rotacja/przycinanie; replay tylko do ostatniego okna.
-- **Osierocone worktree** (np. po crashu, ręcznym `rm`) → operacja reconcyliacji: `git worktree prune` + porównanie z rekordami DB; oznaczanie rozjechanych workspace’ów.
-- **Wznowienie po archiwizacji a katalog cwd** → Faza 0 potwierdziła, że `--resume` jest związane z katalogiem. Worktree MUSI być odtworzone pod **identyczną ścieżką** (`worktree_path`), inaczej `--resume` nie znajdzie sesji. Ścieżkę worktree zapisujemy stabilnie (`<repo>/.worktrees/<branch>`) i odtwarzamy 1:1.
-- **Współbieżny dostęp do tego samego worktree** (dwie sesje) → jeden aktywny proces PTY per workspace; blokada uruchomienia drugiej sesji na tym samym worktree.
+- **Reliability of session_id capture (key risk)** → Phase 0 as a spike before building the rest; if directory watching fails, fall back to headless mode/parsing. A workspace with no confirmed `session_id` is explicitly marked as non-resumable.
+- **Dependency on the external `claude` CLI** (versioning, the `~/.claude/projects` format, `--resume` flags) → isolate all of this logic in `AgentAdapter`/`AgentRunner` so CLI changes touch a single place; lays groundwork for multi-agent support later.
+- **Growth of the `terminal_logs` buffer** → per-workspace size limit + rotation/trimming; replay only up to the last window.
+- **Orphaned worktrees** (e.g. after a crash, a manual `rm`) → a reconciliation pass: `git worktree prune` + comparison against DB records; flag out-of-sync workspaces.
+- **Resuming after archiving vs. the cwd** → Phase 0 confirmed that `--resume` is tied to the directory. The worktree MUST be recreated at the **exact same path** (`worktree_path`), otherwise `--resume` won't find the session. We store the worktree path stably (`<repo>/.worktrees/<branch>`) and recreate it 1:1.
+- **Concurrent access to the same worktree** (two sessions) → one active PTY process per workspace; block starting a second session on the same worktree.
 
 ## Migration Plan
 
-Greenfield — brak migracji z istniejącego systemu. Inicjalny schemat DB tworzony migracją Drizzle przy pierwszym starcie. Brak danych do przeniesienia z vibe-kanban (świadomie poza zakresem v1).
+Greenfield — no migration from an existing system. The initial DB schema is created by a Drizzle migration on first startup. No data to migrate from vibe-kanban (deliberately out of scope for v1).
 
 ## Open Questions
 
-- ~~Czy `claude --resume <id>` działa niezależnie od bieżącego `cwd`?~~ **ROZSTRZYGNIĘTE (Faza 0):** nie — wymaga tego samego katalogu. Odtwarzamy worktree pod identyczną ścieżką. Dodatkowo używamy `--session-id` zamiast przechwytywania ID.
-- Dokładny mechanizm wykrywania `waiting-for-input` (czy agent czeka na użytkownika) — heurystyka po aktywności PTY czy sygnał z Claude Code? (do ustalenia, ale niekrytyczne dla v1).
-- Czy bufor `terminal_logs` trzymać w SQLite (BLOB/wiersze) czy w plikach per workspace — decyzja po pomiarze rozmiaru/wydajności replay.
+- ~~Does `claude --resume <id>` work regardless of the current `cwd`?~~ **RESOLVED (Phase 0):** no — it requires the same directory. We recreate the worktree at the identical path. We also use `--session-id` instead of capturing the ID after the fact.
+- The exact mechanism for detecting `waiting-for-input` (whether the agent is waiting on the user) — a heuristic based on PTY activity, or a signal from Claude Code? (to be determined, but not critical for v1).
+- Whether to keep the `terminal_logs` buffer in SQLite (BLOB/rows) or in per-workspace files — decision pending measurement of replay size/performance.

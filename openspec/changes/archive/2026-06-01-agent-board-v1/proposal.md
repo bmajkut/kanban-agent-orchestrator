@@ -1,36 +1,36 @@
 ## Why
 
-Vibe-kanban (orchestrator sesji agentów AI nad gitem) zakończył działalność, a workflow oparty na nim — kanban tasków, izolowane worktree per workspace, żywa interaktywna sesja agenta i powrót do sesji po ID — pozostaje potrzebny. `agent-board` to lokalna, samodzielna alternatywa skrojona pod pracę z Claude Code: jeden serwer uruchamiany `npx agent-board`, który orkiestruje sesje agenta nad katalogami repo na dysku, z maksymalną automatyzacją tworzenia worktree.
+Vibe-kanban (an orchestrator for AI agent sessions on top of git) has been discontinued, and the workflow it enabled — task kanban, isolated worktrees per workspace, a live interactive agent session, and resuming a session by ID — is still needed. `agent-board` is a local, self-contained alternative tailored to working with Claude Code: a single server started with `npx agent-board` that orchestrates agent sessions over repo directories on disk, with maximum automation of worktree creation.
 
 ## What Changes
 
-- **Nowa aplikacja od zera** (greenfield): TypeScript full-stack — backend Node/Bun + Hono + WebSocket, frontend React + Vite + xterm.js, SQLite (Drizzle), node-pty do PTY. Forma: lokalny serwer + przeglądarka.
-- **Projekty** z przypisanym katalogiem repo na dysku (`repo_path`) i gałęzią bazową (`default_branch`).
-- **Kanban tasków** z definiowalnymi etapami (kolumnami) per projekt; domyślny układ kanban.
-- **Workspace = git worktree**, wiele workspace’ów per task. Utworzenie workspace **od razu** wykonuje `git worktree add -b <branch>` (maks. automatyzacja).
-- **Żywa sesja Claude Code w PTY per workspace** z interaktywnym terminalem na żywo (xterm + WebSocket + node-pty) i buforem logów do replay po reconnect.
-- **session_id zapisany na workspace** (nie na tasku) → powrót do sesji przez `claude --resume` w katalogu worktree.
-- **Podgląd diffa worktree** (`base...HEAD`).
-- **Cykl życia workspace**: `active | archived`. Archiwizuj = usuń worktree z dysku, zachowaj historię rozmowy. Wznów z archiwum = automatyczne odtworzenie worktree na tym samym branchu + `--resume`. Usuń = usuń worktree + skasuj historię + zapytaj o usunięcie brancha.
-- **UI wg `VoltAgent/awesome-design-md`** (klimat Linear) — decyzja stylu udokumentowana w design.md.
-- **Świadomie poza v1**: merge/PR (użytkownik realizuje promptami do agenta przez `gh`), setup scripts, powiadomienia, dev server per workspace, wbudowana przeglądarka/QA, multi-agent, MCP, sub-taski, templates, załączniki.
+- **New application from scratch** (greenfield): TypeScript full-stack — backend Node/Bun + Hono + WebSocket, frontend React + Vite + xterm.js, SQLite (Drizzle), node-pty for the PTY. Shape: local server + browser.
+- **Projects** backed by a repo directory on disk (`repo_path`) and a base branch (`default_branch`).
+- **Task kanban** with configurable stages (columns) per project; a default kanban layout.
+- **Workspace = git worktree**, multiple workspaces per task. Creating a workspace **immediately** runs `git worktree add -b <branch>` (maximum automation).
+- **Live Claude Code session in a PTY per workspace** with an interactive live terminal (xterm + WebSocket + node-pty) and a log buffer for replay on reconnect.
+- **session_id saved on the workspace** (not on the task) → resume a session via `claude --resume` in the worktree directory.
+- **Worktree diff preview** (`base...HEAD`).
+- **Workspace lifecycle**: `active | archived`. Archive = remove the worktree from disk, keep the conversation history. Resume from archive = automatically recreate the worktree on the same branch + `--resume`. Delete = remove the worktree + delete the history + ask about deleting the branch.
+- **UI following `VoltAgent/awesome-design-md`** (Linear-esque look) — style decision documented in design.md.
+- **Deliberately out of scope for v1**: merge/PR (the user handles this via prompts to the agent through `gh`), setup scripts, notifications, a dev server per workspace, a built-in browser/QA, multi-agent, MCP, subtasks, templates, attachments.
 
 ## Capabilities
 
 ### New Capabilities
-- `project-management`: tworzenie/edycja projektów z `repo_path` i `default_branch`; walidacja, że katalog jest repozytorium git.
-- `task-board`: taski oraz definiowalne etapy (kolumny) kanban per projekt; przenoszenie tasków między etapami; kolejność.
-- `agent-workspace`: workspace jako git worktree, wiele per task, automatyczne `worktree add` przy tworzeniu; cykl życia archiwizuj / wznów / usuń.
-- `agent-session`: uruchomienie sesji Claude Code w PTY per workspace, przechwycenie i trwałe zapamiętanie `session_id`, wznawianie przez `--resume`.
-- `live-terminal`: dwukierunkowy strumień terminala (stdin/stdout/resize) przez WebSocket do xterm.js, z buforem logów umożliwiającym replay po reconnect.
-- `worktree-diff`: podgląd diffa workspace względem gałęzi bazowej (`base...HEAD`).
+- `project-management`: creating/editing projects with `repo_path` and `default_branch`; validating that the directory is a git repository.
+- `task-board`: tasks and configurable kanban stages (columns) per project; moving tasks between stages; ordering.
+- `agent-workspace`: workspace as a git worktree, multiple per task, automatic `worktree add` on creation; archive / resume / delete lifecycle.
+- `agent-session`: launching a Claude Code session in a PTY per workspace, capturing and persisting the `session_id`, resuming via `--resume`.
+- `live-terminal`: a bidirectional terminal stream (stdin/stdout/resize) over WebSocket to xterm.js, with a log buffer enabling replay on reconnect.
+- `worktree-diff`: diff preview of a workspace against its base branch (`base...HEAD`).
 
 ### Modified Capabilities
-<!-- Brak istniejących speców — projekt greenfield. -->
+<!-- No existing specs — greenfield project. -->
 
 ## Impact
 
-- **Kod**: nowa baza kodu (brak istniejącego repo — katalog nie jest jeszcze gitem). Backend (serwer HTTP/WS, GitService, AgentRunner, warstwa DB), frontend (board, terminal, diff viewer).
-- **Zależności**: Node ≥ 22, `git` (z obsługą `worktree`), zainstalowany Claude Code CLI (`claude`) na hoście; npm: hono, ws, node-pty, drizzle-orm, better-sqlite3, react, vite, @xterm/xterm, tailwindcss.
-- **System plików**: tworzy worktree na dysku (np. `<repo>/.worktrees/<branch>`); czyta pliki sesji Claude Code (`~/.claude/projects/<hash-cwd>/<id>.jsonl`).
-- **Ryzyko**: niezawodne przechwycenie `session_id` ze spawnowanego procesu Claude Code (spike Faza 0).
+- **Code**: a new codebase (no existing repo — the directory isn't a git repo yet). Backend (HTTP/WS server, GitService, AgentRunner, DB layer), frontend (board, terminal, diff viewer).
+- **Dependencies**: Node ≥ 22, `git` (with `worktree` support), the Claude Code CLI (`claude`) installed on the host; npm: hono, ws, node-pty, drizzle-orm, better-sqlite3, react, vite, @xterm/xterm, tailwindcss.
+- **Filesystem**: creates worktrees on disk (e.g. `<repo>/.worktrees/<branch>`); reads Claude Code session files (`~/.claude/projects/<hash-cwd>/<id>.jsonl`).
+- **Risk**: reliably capturing the `session_id` from the spawned Claude Code process (Phase 0 spike).

@@ -1,13 +1,13 @@
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 
-// pm2 ecosystem dla agent-board.
-// Uruchamia serwer jako pojedynczy proces przez `node --import tsx server/src/index.ts`.
+// pm2 ecosystem for agent-board.
+// Runs the server as a single process via `node --import tsx server/src/index.ts`.
 //
-// BEZPIECZEŃSTWO: HOST=127.0.0.1 jest celowe — aplikacja nie ma autoryzacji i działa w trybie
-// YOLO (--dangerously-skip-permissions). Nasłuch tylko na loopbacku, a port 80 w tailnecie
-// wystawia Tailscale Serve:  tailscale serve --bg --http=80 http://127.0.0.1:3001
-// NIGDY nie ustawiaj HOST=0.0.0.0 w produkcji.
+// SECURITY: HOST=127.0.0.1 is intentional — the app has no authorization and runs in
+// YOLO mode (--dangerously-skip-permissions). It listens on loopback only, and port 80 on
+// the tailnet is exposed by Tailscale Serve:  tailscale serve --bg --http=80 http://127.0.0.1:3001
+// NEVER set HOST=0.0.0.0 in production.
 module.exports = {
   apps: [
     {
@@ -18,15 +18,17 @@ module.exports = {
       cwd: __dirname,
       env: {
         NODE_ENV: "production",
-        PORT: 3001,
+        // Overridable via PORT in the environment `pm2 start` runs in (e.g. the launcher
+        // scripts do this when the default 3001 is taken) — defaults to 3001 otherwise.
+        PORT: Number(process.env.PORT) || 3001,
         HOST: "127.0.0.1",
         AGENT_BOARD_DATA_DIR: join(homedir(), ".agent-board"),
-        // AGENT_BOARD_YOLO: "true" (domyślnie włączone)
+        // AGENT_BOARD_YOLO: "true" (enabled by default)
       },
       autorestart: true,
       max_restarts: 10,
       kill_timeout: 5000,
-      // Frontend musi być zbudowany (npm run build → server/public) przed startem.
+      // The frontend must be built (npm run build → server/public) before starting.
     },
   ],
 };

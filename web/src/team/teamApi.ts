@@ -127,26 +127,26 @@ export const teamApi = {
 };
 
 export const STATE_LABEL: Record<string, string> = {
-  ready: "w kolejce",
-  developing: "w realizacji",
-  reviewing: "w review",
-  changes_requested: "poprawki",
-  awaiting_merge: "czeka na merge",
-  awaiting_human: "czeka na mnie",
-  merged: "czeka na wydanie",
-  releasing: "wdrażanie",
-  testing: "testy",
-  closed: "zakończone",
+  ready: "queued",
+  developing: "in development",
+  reviewing: "in review",
+  changes_requested: "rework",
+  awaiting_merge: "waiting for merge",
+  awaiting_human: "waiting for me",
+  merged: "waiting for release",
+  releasing: "deploying",
+  testing: "testing",
+  closed: "finished",
 };
-export const JOB_LABEL: Record<string, string> = { queued: "w kolejce", running: "pracuje", publishing: "publikuje", succeeded: "gotowe", failed: "błąd", cancelled: "anulowane" };
+export const JOB_LABEL: Record<string, string> = { queued: "queued", running: "working", publishing: "publishing", succeeded: "done", failed: "failed", cancelled: "cancelled" };
 export const TRIGGER_LABEL: Record<string, string> = {
-  pr_version: "nowa wersja PR",
-  merged: "po merge",
-  staging: "po wdrożeniu na staging",
-  schedule: "według harmonogramu",
-  manual: "tylko ręcznie",
+  pr_version: "new PR version",
+  merged: "after merge",
+  staging: "after staging deploy",
+  schedule: "on a schedule",
+  manual: "manual only",
 };
-export const OUTPUT_LABEL: Record<string, string> = { report: "raport", pr_comment: "komentarz w PR", issues: "nowe issues", pull_request: "PR ze zmianami" };
+export const OUTPUT_LABEL: Record<string, string> = { report: "report", pr_comment: "PR comment", issues: "new issues", pull_request: "PR with changes" };
 export const OUTPUTS: Record<string, string[]> = {
   pr_version: ["report", "pr_comment", "issues"],
   merged: ["report", "issues", "pull_request"],

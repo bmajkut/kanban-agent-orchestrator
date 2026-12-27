@@ -16,7 +16,7 @@ export const teamApi = new Hono();
 
 class Bad extends Error {}
 const must = <T>(v: T | undefined | null, what: string): T => {
-  if (v === undefined || v === null) throw new Bad(`${what} nie istnieje`);
+  if (v === undefined || v === null) throw new Bad(`${what} does not exist`);
   return v;
 };
 // Wspólna obsługa: { ok, data } albo { ok: false, error }.
@@ -25,7 +25,7 @@ const h = (fn: (c: Context, body: any) => unknown) => async (c: Context) => {
     const body = c.req.method === "GET" ? {} : await c.req.json().catch(() => ({}));
     return c.json({ ok: true, data: (await fn(c, body)) ?? true });
   } catch (e: any) {
-    return c.json({ ok: false, error: e.message || "błąd" }, 400);
+    return c.json({ ok: false, error: e.message || "error" }, 400);
   }
 };
 const id = (c: Context) => c.req.param("id")!;
@@ -63,7 +63,7 @@ teamApi.post("/team/resume", h(() => {
 }));
 teamApi.patch("/team/settings", h((_c, b) => {
   const n = Number(b.maxConcurrency);
-  if (!Number.isInteger(n) || n < 1 || n > 10) throw new Bad("równoległość musi być liczbą 1–10");
+  if (!Number.isInteger(n) || n < 1 || n > 10) throw new Bad("concurrency must be a number from 1 to 10");
   setApp("max_concurrency", String(n));
   kick();
 }));
@@ -74,25 +74,25 @@ const STAGE_KEYS = ["stageTodo", "stageProgress", "stageReview", "stageDone"] as
 const LIMITS: Record<string, [number, number]> = { releaseMinPrs: [1, 100], releaseMaxAgeH: [1, 8760], maxRounds: [1, 20], maxOpenPrs: [1, 50], maxIssuesPerRun: [1, 50] };
 
 teamApi.get("/projects/:id/automation", h((c) => {
-  must(getProject(id(c)), "projekt");
+  must(getProject(id(c)), "project");
   return ensureAutomation(id(c));
 }));
 teamApi.patch("/projects/:id/automation", h((c, b) => {
-  const cur = ensureAutomation(must(getProject(id(c)), "projekt").id);
+  const cur = ensureAutomation(must(getProject(id(c)), "project").id);
   const set: Partial<Automation> = {};
   const own = db.select().from(stages).where(eq(stages.projectId, cur.projectId)).all().map((s) => s.id);
   for (const k of STAGE_KEYS) if (b[k] !== undefined) {
-    if (!own.includes(b[k])) throw new Bad("wskaż istniejący etap projektu");
+    if (!own.includes(b[k])) throw new Bad("pick an existing stage of the project");
     set[k] = b[k];
   }
   for (const [k, [min, max]] of Object.entries(LIMITS)) if (b[k] !== undefined) {
     const n = Number(b[k]);
-    if (!Number.isInteger(n) || n < min || n > max) throw new Bad(`${k}: dozwolony zakres ${min}–${max}`);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Bad(`${k}: allowed range ${min}–${max}`);
     (set as any)[k] = n;
   }
   for (const k of ["stagingUrl", "healthcheckUrl"] as const) if (b[k] !== undefined) {
     const v = String(b[k]).trim();
-    if (v && !/^https?:\/\//.test(v)) throw new Bad("adres musi zaczynać się od http:// lub https://");
+    if (v && !/^https?:\/\//.test(v)) throw new Bad("the address must start with http:// or https://");
     set[k] = v;
   }
   if (b.stagingDeployCommand !== undefined) set.stagingDeployCommand = String(b.stagingDeployCommand).trim();
@@ -102,12 +102,12 @@ teamApi.patch("/projects/:id/automation", h((c, b) => {
   return getAutomation(cur.projectId);
 }));
 teamApi.post("/projects/:id/automation/enable", h(async (c) => {
-  const p = must(getProject(id(c)), "projekt");
+  const p = must(getProject(id(c)), "project");
   ensureTeam(p.id);
   const a = getAutomation(p.id)!;
-  if (STAGE_KEYS.some((k) => !a[k])) throw new Bad("najpierw wskaż etapy boardu dla cyklu zespołu");
+  if (STAGE_KEYS.some((k) => !a[k])) throw new Bad("map the board stages for the team's cycle first");
   const info = await github.repoInfo(p.repoPath).catch((e) => {
-    throw new Bad(`brak dostępu do GitHuba: ${e.message}`);
+    throw new Bad(`no access to GitHub: ${e.message}`);
   });
   db.update(projectAutomation).set({ enabled: true, since: a.since ?? new Date().toISOString(), repo: info.repo, login: info.login, lastError: null }).where(eq(projectAutomation.projectId, p.id)).run();
   void syncProject(p.id).then(tick);
@@ -120,7 +120,7 @@ teamApi.post("/projects/:id/automation/disable", h((c) => {
 }));
 const enabledAutomation = (projectId: string) => {
   const a = getAutomation(projectId);
-  if (!a?.enabled) throw new Bad("automatyzacja projektu jest wyłączona");
+  if (!a?.enabled) throw new Bad("the project's automation is off");
   return a;
 };
 teamApi.post("/projects/:id/sync", h(async (c) => {
@@ -157,7 +157,7 @@ function agentView(a: Agent) {
   };
 }
 teamApi.get("/projects/:id/agents", h((c) => listAgents(id(c)).map(agentView)));
-teamApi.post("/projects/:id/team", h((c) => ensureTeam(must(getProject(id(c)), "projekt").id).map(agentView)));
+teamApi.post("/projects/:id/team", h((c) => ensureTeam(must(getProject(id(c)), "project").id).map(agentView)));
 
 function common(b: any): Partial<Agent> {
   const set: Partial<Agent> = {};
@@ -167,12 +167,12 @@ function common(b: any): Partial<Agent> {
   if (b.enabled !== undefined) set.enabled = !!b.enabled;
   if (b.timeoutMin !== undefined) {
     const n = Number(b.timeoutMin);
-    if (!Number.isInteger(n) || n < 1 || n > 600) throw new Bad("limit czasu: 1–600 minut");
+    if (!Number.isInteger(n) || n < 1 || n > 600) throw new Bad("time limit: 1–600 minutes");
     set.timeoutMin = n;
   }
-  if (set.name === "") throw new Bad("podaj nazwę agenta");
-  if (set.instruction !== undefined && !set.instruction.trim()) throw new Bad("opisz zachowanie agenta");
-  if (set.model && !/^[\w.[\]-]+$/.test(set.model)) throw new Bad("niepoprawna nazwa modelu");
+  if (set.name === "") throw new Bad("enter the agent's name");
+  if (set.instruction !== undefined && !set.instruction.trim()) throw new Bad("describe how the agent should behave");
+  if (set.model && !/^[\w.[\]-]+$/.test(set.model)) throw new Bad("invalid model name");
   return set;
 }
 const customFields = (b: any) => ({
@@ -184,7 +184,7 @@ const customFields = (b: any) => ({
 });
 
 teamApi.post("/projects/:id/agents", h((c, b) => {
-  const projectId = must(getProject(id(c)), "projekt").id;
+  const projectId = must(getProject(id(c)), "project").id;
   const v = { ...common({ ...b, name: b.name ?? "", instruction: b.instruction ?? "" }), ...customFields(b) };
   const bad = validateCustom(v as any);
   if (bad) throw new Bad(bad);
@@ -198,7 +198,7 @@ const reevaluate = async (projectId: string) => {
 };
 teamApi.patch("/agents/:id", h(async (c, b) => {
   const a = must(getAgent(id(c)), "agent");
-  if (a.deletedAt) throw new Bad("agent został usunięty");
+  if (a.deletedAt) throw new Bad("the agent has been deleted");
   let set = common(b);
   if (a.kind === "custom") {
     const v = { ...a, ...set, ...customFields({ ...a, ...b }) };
@@ -214,11 +214,11 @@ teamApi.patch("/agents/:id", h(async (c, b) => {
 }));
 teamApi.delete("/agents/:id", h(async (c) => {
   const a = must(getAgent(id(c)), "agent");
-  if (a.kind === "core") throw new Bad("agenta podstawowego można wyłączyć, ale nie usunąć");
+  if (a.kind === "core") throw new Bad("a core agent can be disabled but not deleted");
   db.update(agents).set({ deletedAt: Date.now(), enabled: false }).where(eq(agents.id, a.id)).run();
   const own = db.select().from(tasks).where(and(eq(tasks.ownerAgentId, a.id), inArray(tasks.autoState, ["ready", "developing", "changes_requested"]))).all();
-  cancelJobs(eq(agentJobs.agentId, a.id), "agent usunięty");
-  for (const t of own) cycle.requestHuman(t.id, "agent prowadzący ten task został usunięty");
+  cancelJobs(eq(agentJobs.agentId, a.id), "agent deleted");
+  for (const t of own) cycle.requestHuman(t.id, "the agent working on this task has been deleted");
   await reevaluate(a.projectId).catch((e) => console.warn("[team]", e.message));
 }));
 teamApi.get("/agents/:id/rules", h((c) => {
@@ -234,9 +234,9 @@ teamApi.get("/agents/:id/jobs", h((c) =>
 ));
 teamApi.post("/agents/:id/run", h((c, b) => {
   const a = must(getAgent(id(c)), "agent");
-  if (a.kind !== "custom" || a.deletedAt || !["manual", "schedule", "merged"].includes(a.trigger!)) throw new Bad("tego agenta nie można uruchomić ręcznie");
+  if (a.kind !== "custom" || a.deletedAt || !["manual", "schedule", "merged"].includes(a.trigger!)) throw new Bad("this agent cannot be run manually");
   enabledAutomation(a.projectId);
-  if (!a.enabled) throw new Bad("agent jest wyłączony");
+  if (!a.enabled) throw new Bad("the agent is disabled");
   enqueue({ projectId: a.projectId, agentId: a.id, kind: "custom", key: `custom:${a.id}:manual:${nanoid(6)}`, payload: { hint: String(b.hint ?? "").trim() || null } });
   kick();
 }));
@@ -252,18 +252,18 @@ teamApi.get("/projects/:id/issues", h((c) => ({
 const openIssue = (c: Context) => {
   const i = must(cycle.getIssue(id(c)), "issue");
   enabledAutomation(i.projectId);
-  if (i.state !== "open") throw new Bad("issue jest zamknięte — otwórz je ponownie na GitHubie");
-  if (cycle.activeTaskOf(i)) throw new Bad("issue ma już aktywny task");
+  if (i.state !== "open") throw new Bad("the issue is closed — reopen it on GitHub");
+  if (cycle.activeTaskOf(i)) throw new Bad("the issue already has an active task");
   return i;
 };
 teamApi.post("/issues/:id/triage", h((c, b) => {
   const i = openIssue(c);
-  if (!cycle.requestTriage(i, `manual:${nanoid(6)}`, b.hint)) throw new Bad("triage tego issue już trwa");
+  if (!cycle.requestTriage(i, `manual:${nanoid(6)}`, b.hint)) throw new Bad("triage of this issue is already in progress");
   kick();
 }));
 teamApi.post("/issues/:id/accept", h((c, b) => {
   const i = openIssue(c);
-  cancelJobs(eq(agentJobs.issueId, i.id), "zlecone przez użytkownika");
+  cancelJobs(eq(agentJobs.issueId, i.id), "requested by the user");
   const t = cycle.acceptIssue(i, i.triageResult, String(b.hint ?? "").trim() || null);
   kick();
   return t;
@@ -279,7 +279,7 @@ teamApi.post("/projects/:id/issues/triage-all", h((c) => {
 /* ---------------- Decyzje ---------------- */
 
 teamApi.post("/tasks/:id/decision", h(async (c, b) => {
-  if (b.action !== "resume" && b.action !== "finish") throw new Bad("nieznana decyzja");
+  if (b.action !== "resume" && b.action !== "finish") throw new Bad("unknown decision");
   await decide(id(c), b.action, String(b.comment ?? ""));
   kick();
   return getTask(id(c));
@@ -294,12 +294,12 @@ export const stageInUse = (stageId: string) =>
 export function teamOnTaskDelete(taskId: string): void {
   const t = getTask(taskId);
   if (!t?.autoState) return;
-  cancelJobs(eq(agentJobs.taskId, taskId), "task usunięty");
+  cancelJobs(eq(agentJobs.taskId, taskId), "task deleted");
   if (t.prNumber) setApp(ignoredPr(t.projectId, t.prNumber), "1");
   if (t.autoKind === "release") {
     // Zmiany wracają do puli niewydanych.
     db.update(tasks).set({ releaseTaskId: null }).where(and(eq(tasks.releaseTaskId, taskId), eq(tasks.autoState, "merged"))).run();
   }
-  db.update(githubIssues).set({ taskId: null, triageStatus: "declined", triageReason: "Task usunięty przez użytkownika" }).where(eq(githubIssues.taskId, taskId)).run();
+  db.update(githubIssues).set({ taskId: null, triageStatus: "declined", triageReason: "Task deleted by the user" }).where(eq(githubIssues.taskId, taskId)).run();
 }
-export const teamOnProjectDelete = (projectId: string) => cancelJobs(eq(agentJobs.projectId, projectId), "projekt usunięty");
+export const teamOnProjectDelete = (projectId: string) => cancelJobs(eq(agentJobs.projectId, projectId), "project deleted");

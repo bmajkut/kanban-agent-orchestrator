@@ -1,34 +1,46 @@
 import { useState } from "react";
 import { navigate } from "../router.ts";
+import type { Stage } from "../types.ts";
 import { AgentModal } from "./AgentModal.tsx";
-import { TRIGGER_LABEL, teamApi, type Agent } from "./teamApi.ts";
+import { AutomationModal, IssuesModal } from "./ProjectTeam.tsx";
+import { TRIGGER_LABEL, teamApi, type Agent, type Automation } from "./teamApi.ts";
 
 const CORE_WHEN: Record<string, string> = {
-  triage: "nowe issue lub komentarz",
-  developer: "zaakceptowany task",
-  reviewer: "nowa wersja PR",
-  release: "zmergowane zmiany",
-  tester: "wdrożenie na staging",
+  triage: "new issue or comment",
+  developer: "accepted task",
+  reviewer: "new PR version",
+  release: "merged changes",
+  tester: "staging deploy",
 };
 
-export function TeamColumn({ projectId, agents, enabled, reload }: { projectId: string; agents: Agent[]; enabled: boolean; reload: () => void }) {
+export function TeamColumn({ projectId, agents, auto, stages, reload, onBoardChanged }: { projectId: string; agents: Agent[]; auto: Automation | null; stages: Stage[]; reload: () => void; onBoardChanged: () => void }) {
+  const enabled = !!auto?.enabled;
+  const [panel, setPanel] = useState<"automation" | "issues" | null>(null);
   const [open, setOpen] = useState<Agent | "new" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const prAgents = agents.filter((a) => a.enabled && (a.role === "reviewer" || a.trigger === "pr_version")).length;
   return (
     <div className="flex w-72 flex-shrink-0 flex-col rounded-xl border border-accent/30 bg-bg-elevated">
       <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
-        <span className="text-sm font-semibold">Zespół</span>
-        <span className="text-xs text-text-faint">{agents.length === 0 ? "" : enabled ? "aktywny" : "wyłączony"}</span>
+        <span className="text-sm font-semibold">Team</span>
+        {agents.length > 0 && (
+          <div className="flex items-center gap-0.5 text-xs text-text-muted">
+            <button onClick={() => setPanel("issues")} className="rounded-md px-2 py-1 hover:bg-bg-hover hover:text-text">Issues</button>
+            <button onClick={() => setPanel("automation")} title={auto?.lastError ?? undefined} className="flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-bg-hover hover:text-text">
+              <span className={`h-1.5 w-1.5 rounded-full ${enabled && auto?.lastError ? "bg-status-exited" : enabled ? "bg-status-running" : "bg-status-idle"}`} />
+              Automation {enabled ? "on" : "off"}
+            </button>
+          </div>
+        )}
       </div>
       {agents.length === 0 ? (
         <div className="p-3 text-sm text-text-muted">
-          <p>Zespół agentów, który sam prowadzi projekt: ocenia issues, realizuje je, sprawdza, wydaje i testuje.</p>
+          <p>A team of agents that runs the project on its own: it assesses issues, implements them, reviews, releases and tests.</p>
           {error && <p className="mt-2 text-status-exited">{error}</p>}
           <button onClick={() => teamApi.createTeam(projectId).then(reload).catch((e) => setError(e.message))} className="mt-3 w-full rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white hover:bg-accent-hover">
-            Utwórz zespół
+            Create team
           </button>
-          <p className="mt-2 text-xs text-text-faint">Nic się nie uruchomi, dopóki nie włączysz automatyzacji.</p>
+          <p className="mt-2 text-xs text-text-faint">Nothing runs until you turn automation on.</p>
         </div>
       ) : (
         <>
@@ -41,15 +53,15 @@ export function TeamColumn({ projectId, agents, enabled, reload }: { projectId: 
                 <div className="flex items-center gap-2">
                   <span className={`h-2 w-2 flex-shrink-0 rounded-full ${a.current ? "animate-pulse bg-status-running" : "bg-status-idle"}`} />
                   <span className="truncate text-sm font-medium">{a.name}</span>
-                  {a.blocking && <span className="ml-auto rounded bg-bg px-1.5 text-[11px] text-text-faint">blokuje PR</span>}
+                  {a.blocking && <span className="ml-auto rounded bg-bg px-1.5 text-[11px] text-text-faint">blocks PR</span>}
                 </div>
                 <div className="mt-1 text-xs text-text-faint">{a.kind === "core" ? CORE_WHEN[a.role] : TRIGGER_LABEL[a.trigger!]}</div>
                 <div className="mt-1.5 flex items-center gap-2 text-xs text-text-muted">
-                  {a.blocked ?? (a.current ? "pracuje" : "wolny")}
-                  {a.queued > 0 && <span>· czeka: {a.queued}</span>}
+                  {a.blocked ?? (a.current ? "working" : "idle")}
+                  {a.queued > 0 && <span>· queued: {a.queued}</span>}
                   {a.current?.workspaceId && (
                     <button onClick={(e) => { e.stopPropagation(); navigate(`/workspaces/${a.current!.workspaceId}`); }} className="ml-auto text-accent hover:underline">
-                      podgląd
+                      watch
                     </button>
                   )}
                 </div>
@@ -58,6 +70,8 @@ export function TeamColumn({ projectId, agents, enabled, reload }: { projectId: 
           </div>
         </>
       )}
+      {panel === "automation" && <AutomationModal projectId={projectId} stages={stages} onClose={() => setPanel(null)} onChanged={reload} />}
+      {panel === "issues" && <IssuesModal projectId={projectId} enabled={enabled} onClose={() => setPanel(null)} onChanged={onBoardChanged} />}
       {open && <AgentModal projectId={projectId} agent={open === "new" ? null : (agents.find((a) => a.id === open.id) ?? open)} prAgents={prAgents} onClose={() => setOpen(null)} onSaved={reload} />}
     </div>
   );

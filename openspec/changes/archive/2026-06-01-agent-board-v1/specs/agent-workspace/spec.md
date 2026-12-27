@@ -1,61 +1,61 @@
 ## ADDED Requirements
 
-### Requirement: Wiele workspace’ów per task
+### Requirement: Multiple workspaces per task
 
-System SHALL umożliwiać tworzenie wielu workspace’ów dla jednego taska; każdy workspace MUST być powiązany z dokładnie jednym taskiem.
+System SHALL allow creating multiple workspaces for a single task; each workspace MUST be linked to exactly one task.
 
-#### Scenario: Drugi workspace dla taska
+#### Scenario: Second workspace for a task
 
-- **WHEN** task ma już jeden workspace, a użytkownik tworzy kolejny
-- **THEN** system tworzy nowy, niezależny workspace z własnym worktree i własną sesją
+- **WHEN** a task already has one workspace and the user creates another
+- **THEN** the system creates a new, independent workspace with its own worktree and its own session
 
-### Requirement: Automatyczne tworzenie worktree przy utworzeniu workspace’a
+### Requirement: Automatic worktree creation when a workspace is created
 
-System SHALL przy tworzeniu workspace’a automatycznie wykonać `git worktree add` z nową gałęzią (`-b <branch>`) opartą o gałąź bazową, bez dodatkowych kroków od użytkownika (maksymalna automatyzacja).
+System SHALL automatically run `git worktree add` with a new branch (`-b <branch>`) based on the base branch when a workspace is created, with no extra steps from the user (maximum automation).
 
-#### Scenario: Utworzenie workspace’a tworzy worktree
+#### Scenario: Creating a workspace creates a worktree
 
-- **WHEN** użytkownik tworzy workspace dla taska
-- **THEN** system tworzy gałąź i worktree na dysku (np. `<repo>/.worktrees/<branch>`), zapisuje `worktree_path`, `branch` i `base_branch`, a workspace pojawia się jako `active`
+- **WHEN** the user creates a workspace for a task
+- **THEN** the system creates a branch and worktree on disk (e.g. `<repo>/.worktrees/<branch>`), saves `worktree_path`, `branch`, and `base_branch`, and the workspace appears as `active`
 
-#### Scenario: Kolizja nazwy gałęzi
+#### Scenario: Branch name collision
 
-- **WHEN** wygenerowana nazwa gałęzi już istnieje
-- **THEN** system nadaje unikalną nazwę (np. z sufiksem) albo prosi użytkownika o inną nazwę, nie nadpisując istniejącej gałęzi
+- **WHEN** the generated branch name already exists
+- **THEN** the system assigns a unique name (e.g. with a suffix) or asks the user for a different name, without overwriting the existing branch
 
-#### Scenario: Niepowodzenie `git worktree add`
+#### Scenario: `git worktree add` failure
 
-- **WHEN** polecenie `git worktree add` zwraca błąd
-- **THEN** system nie zapisuje workspace’a jako `active`, raportuje błąd i nie pozostawia osieroconego rekordu ani połowicznego worktree
+- **WHEN** the `git worktree add` command returns an error
+- **THEN** the system does not save the workspace as `active`, reports the error, and leaves no orphaned record or half-created worktree
 
-### Requirement: Archiwizacja workspace’a
+### Requirement: Archiving a workspace
 
-System SHALL umożliwiać archiwizację workspace’a: usunięcie worktree z dysku (`git worktree remove`) przy zachowaniu historii rozmowy (bufor terminala oraz plik sesji Claude Code). Po archiwizacji status workspace’a MUST być `archived`, a `worktree_path` oznaczony jako nieobecny.
+System SHALL allow archiving a workspace: removing the worktree from disk (`git worktree remove`) while preserving the conversation history (terminal buffer and Claude Code session file). After archiving, the workspace status MUST be `archived`, and `worktree_path` marked as absent.
 
-#### Scenario: Archiwizacja zwalnia dysk i zachowuje historię
+#### Scenario: Archiving frees disk space and preserves history
 
-- **WHEN** użytkownik archiwizuje workspace
-- **THEN** system usuwa worktree z dysku, zachowuje bufor logów i `agent_session_id`, ustawia status `archived` i pozostawia gałąź nietkniętą
+- **WHEN** the user archives a workspace
+- **THEN** the system removes the worktree from disk, keeps the log buffer and `agent_session_id`, sets status to `archived`, and leaves the branch untouched
 
-### Requirement: Wznowienie zarchiwizowanego workspace’a
+### Requirement: Resuming an archived workspace
 
-System SHALL umożliwiać wznowienie zarchiwizowanego workspace’a poprzez automatyczne odtworzenie worktree na tej samej gałęzi i wznowienie sesji agenta (`--resume`), bez ręcznych kroków.
+System SHALL allow resuming an archived workspace by automatically recreating the worktree on the same branch and resuming the agent session (`--resume`), with no manual steps.
 
-#### Scenario: Wznów z archiwum
+#### Scenario: Resume from archive
 
-- **WHEN** użytkownik klika „Wznów" na zarchiwizowanym workspace
-- **THEN** system odtwarza worktree na tej samej gałęzi, ustawia status `active` i wznawia sesję agenta z zapamiętanego `agent_session_id`
+- **WHEN** the user clicks "Resume" on an archived workspace
+- **THEN** the system recreates the worktree on the same branch, sets status to `active`, and resumes the agent session from the saved `agent_session_id`
 
-### Requirement: Usunięcie workspace’a
+### Requirement: Deleting a workspace
 
-System SHALL umożliwiać usunięcie workspace’a: usunięcie worktree z dysku, skasowanie historii rozmowy (bufor logów i plik sesji Claude Code) oraz zapytanie, czy usunąć również gałąź.
+System SHALL allow deleting a workspace: removing the worktree from disk, deleting the conversation history (log buffer and Claude Code session file), and asking whether to delete the branch as well.
 
-#### Scenario: Usunięcie z zachowaniem gałęzi
+#### Scenario: Delete while keeping the branch
 
-- **WHEN** użytkownik usuwa workspace i wybiera „nie usuwaj gałęzi"
-- **THEN** system usuwa worktree i całą historię rozmowy, usuwa rekord workspace’a, ale gałąź pozostaje w repozytorium
+- **WHEN** the user deletes a workspace and chooses "keep the branch"
+- **THEN** the system removes the worktree and all conversation history, deletes the workspace record, but the branch remains in the repository
 
-#### Scenario: Usunięcie wraz z gałęzią
+#### Scenario: Delete along with the branch
 
-- **WHEN** użytkownik usuwa workspace i wybiera „usuń gałąź"
-- **THEN** system usuwa worktree, historię i gałąź (`git branch -d`, a po potwierdzeniu wymuszenia `-D` gdy gałąź niezmergowana)
+- **WHEN** the user deletes a workspace and chooses "delete the branch"
+- **THEN** the system removes the worktree, the history, and the branch (`git branch -d`, escalating to `-D` after confirmation if the branch is unmerged)

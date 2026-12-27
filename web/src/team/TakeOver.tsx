@@ -1,22 +1,22 @@
 import { useState } from "react";
 import type { Workspace } from "../types.ts";
-import { Btn } from "../components/ui.tsx";
+import { Btn } from "../ui.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { teamApi } from "./teamApi.ts";
 
-// Workspace agenta jest podglądem; „Przejmij” zatrzymuje agenta i otwiera jego sesję w terminalu.
+// An agent workspace is a preview; "Take over" stops the agent and opens its session in the terminal.
 export function TakeOver({ workspace, onDone }: { workspace: Workspace; onDone?: () => void }) {
   const [ask, setAsk] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!workspace.agentId || workspace.takenOver) return null;
   return (
     <>
-      <Btn onClick={() => setAsk(true)}>Przejmij</Btn>
+      <Btn className="h-7 flex-shrink-0 !px-2 !py-0 !text-xs" onClick={() => setAsk(true)}>Take over</Btn>
       {ask && (
         <ConfirmDialog
-          title="Przejąć sesję agenta?"
-          body={error ?? "Agent przerwie pracę, a Ty będziesz kontynuować jego rozmowę w terminalu. Task poczeka na Twoją decyzję; „Wznów pracę” odda go z powrotem agentowi."}
-          confirmLabel="Przejmij"
+          title="Take over the agent's session?"
+          body={error ?? "The agent stops and you continue its conversation in the terminal. The task will wait for your decision; resuming it hands it back to the agent."}
+          confirmLabel="Take over"
           onCancel={() => { setAsk(false); setError(null); }}
           onConfirm={async () => {
             try {

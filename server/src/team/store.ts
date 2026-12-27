@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
 import { agentJobs, agentJobLogs, agents, appState, projectAutomation, projects, stages, tasks, terminalLogs, workspaces, type Agent, type Automation, type Task } from "../db/schema.ts";
@@ -45,16 +45,19 @@ export const getAutomation = (projectId: string): Automation | undefined =>
 export const patchTask = (id: string, set: Partial<Task>) => db.update(tasks).set(set).where(eq(tasks.id, id)).run();
 export const patchData = (id: string, set: Record<string, any>) => patchTask(id, { autoData: { ...(getTask(id)?.autoData ?? {}), ...set } });
 
+// Bottom of a column (same rule as moving a card by hand).
+export const endOfStage = (stageId: string) => db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, stageId)).get()?.n ?? 0;
+
 export function setState(taskId: string, to: AutoState, reason: string | null = null): boolean {
   const t = getTask(taskId);
   if (!t?.autoState) return false;
   if (!canTransition(t.autoState as AutoState, to)) {
-    console.warn(`[team] pominięto niedozwolone przejście ${t.autoState} → ${to} (task ${taskId})`);
+    console.warn(`[team] skipped a forbidden transition ${t.autoState} → ${to} (task ${taskId})`);
     return false;
   }
   const key = STAGE_FOR[to];
   const stageId = key ? getAutomation(t.projectId)?.[key] : null;
-  patchTask(taskId, { autoState: to, waitReason: reason, ...(stageId ? { stageId } : {}) });
+  patchTask(taskId, { autoState: to, waitReason: reason, ...(stageId && stageId !== t.stageId ? { stageId, position: endOfStage(stageId) } : {}) });
   return true;
 }
 

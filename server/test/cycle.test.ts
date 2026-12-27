@@ -39,9 +39,9 @@ test("pełna pętla: issue → triage → PR → poprawki → merge → staging 
   assert.equal(issue(n).reason, "completed");
   assert.equal(task("Błąd zapisu").autoState, "closed");
   assert.equal(gh().releases[0].tag, "v1.0.0");
-  const rel = task("Wydanie v1.0.0");
+  const rel = task("Release v1.0.0");
   assert.equal(rel.autoState, "awaiting_human");
-  assert.match(rel.waitReason!, /decyzja o produkcji/);
+  assert.match(rel.waitReason!, /production is your decision/);
 
   await step(); // błąd od Testera przechodzi zwykły triage i zostaje odłożony
   const bug = gh().issues.find((i: any) => i.title === "Nowy błąd");
@@ -49,7 +49,7 @@ test("pełna pętla: issue → triage → PR → poprawki → merge → staging 
   assert.match(bug.comments[0].body, /zrzut ekranu/);
   assert.equal(task("Nowy błąd"), undefined);
   await good("POST", `/tasks/${rel.id}/decision`, { action: "finish" });
-  assert.equal(task("Wydanie v1.0.0").autoState, "closed");
+  assert.equal(task("Release v1.0.0").autoState, "closed");
   assert.ok(jobs().every((j) => j.status === "succeeded"));
   assert.ok(calls().every((c) => c.apiKey === null), "agent nie dostaje klucza API");
 });
@@ -89,11 +89,11 @@ test("nieudane wdrożenie: bez ponowienia, bez tagu, ponowienie na polecenie", a
   await step();
   mergePr(task("Drobiazg").prNumber!);
   await step();
-  const rel = task("Wydanie v2.0.0");
+  const rel = task("Release v2.0.0");
   assert.equal(rel.autoState, "awaiting_human");
-  assert.match(rel.waitReason!, /kodem 3/);
+  assert.match(rel.waitReason!, /code 3/);
   assert.ok(!gh().releases.some((r: any) => r.tag === "v2.0.0"));
-  await assert.rejects(good("POST", `/projects/${P}/release`), /staging jest zajęty/);
+  await assert.rejects(good("POST", `/projects/${P}/release`), /staging is busy/);
   await good("PATCH", `/projects/${P}/automation`, { stagingDeployCommand: "true" });
   script("Release", { out: { version: "v2.0.0", changelog: "x", tester_notes: "" } });
   script("Tester", { out: { summary: "ok", results: [], bugs: [] } });
@@ -122,7 +122,7 @@ test("limit rund, błędne checki, konflikt i zamknięty PR", async () => {
   assert.match(calls("Developer").at(-1).prompt, /ci/);
   await step();
   assert.equal(task("Rundy").autoState, "awaiting_human");
-  assert.match(task("Rundy").waitReason!, /Limit 1/);
+  assert.match(task("Rundy").waitReason!, /limit of 1/);
   checks([]);
   await good("POST", `/tasks/${task("Rundy").id}/decision`, { action: "resume", comment: "zrób inaczej" });
   await step();
@@ -131,5 +131,5 @@ test("limit rund, błędne checki, konflikt i zamknięty PR", async () => {
   assert.equal(task("Rundy").autoState, "awaiting_merge");
   editGh((s) => (s.prs.find((x: any) => x.number === n).state = "CLOSED"));
   await step();
-  assert.match(task("Rundy").waitReason!, /zamknięty bez merge/);
+  assert.match(task("Rundy").waitReason!, /closed without merging/);
 });

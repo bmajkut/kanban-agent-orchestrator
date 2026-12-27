@@ -8,7 +8,7 @@ import { isLocked } from "../agent/sessionLocks.ts";
 import { archiveWorkspace } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
 import { activeJobs, cancelJobs, enqueue } from "./queue.ts";
-import { coreAgent, customAgents, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
+import { coreAgent, customAgents, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
 
 // Reguły cyklu: co dzieje się z taskiem po zdarzeniach z GitHuba i wynikach agentów.
 
@@ -35,8 +35,7 @@ export function createTask(projectId: string, v: { title: string; description: s
   const a = getAutomation(projectId)!;
   const id = nanoid();
   const stageId = a.stageTodo!;
-  const position = db.select().from(tasks).where(eq(tasks.stageId, stageId)).all().length;
-  db.insert(tasks).values({ ...v, id, projectId, stageId, position }).run();
+  db.insert(tasks).values({ ...v, id, projectId, stageId, position: endOfStage(stageId) }).run();
   return getTask(id)!;
 }
 
@@ -64,10 +63,10 @@ export function acceptIssue(issue: GithubIssue, triage: any | null, hint?: strin
   const talk = issue.comments.filter((c) => isTrusted(issue.projectId, c.author) && !github.isFromKao(c.body)).map((c) => c.body.trim());
   const description = [
     issue.body.trim(),
-    talk.length ? `## Ustalenia z komentarzy\n\n${talk.join("\n\n---\n\n")}` : "",
-    hint ? `## Wskazówka właściciela\n\n${hint}` : "",
+    talk.length ? `## Agreed in comments\n\n${talk.join("\n\n---\n\n")}` : "",
+    hint ? `## Owner's guidance\n\n${hint}` : "",
     triage?.plan ? `## Plan (Triage)\n\n${triage.plan}` : "",
-    triage?.reason ? `## Uzasadnienie (Triage)\n\n${triage.reason}` : "",
+    triage?.reason ? `## Reasoning (Triage)\n\n${triage.reason}` : "",
   ].filter(Boolean).join("\n\n");
   const task = createTask(issue.projectId, {
     title: issue.title,
@@ -80,7 +79,7 @@ export function acceptIssue(issue: GithubIssue, triage: any | null, hint?: strin
     ownerAgentId: coreAgent(issue.projectId, "developer")?.id ?? null,
     autoData: { type: triage?.type ?? null, size: triage?.size ?? null, triageReason: triage?.reason ?? null },
   });
-  patchIssue(issue.id, { triageStatus: "accepted", taskId: task.id, triageReason: triage?.reason ?? "Zlecone przez użytkownika", triageResult: triage });
+  patchIssue(issue.id, { triageStatus: "accepted", taskId: task.id, triageReason: triage?.reason ?? "Requested by the user", triageResult: triage });
   startDevelopment(task);
   return task;
 }
@@ -97,9 +96,9 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
   const a = getAutomation(task.projectId)!;
   const owner = task.ownerAgentId ? getAgent(task.ownerAgentId) : undefined;
   patchData(taskId, { feedback });
-  if (!owner) return void setState(taskId, "awaiting_human", `Uwagi do PR: ${reason}`);
-  if (owner.deletedAt) return void setState(taskId, "awaiting_human", "PR wymaga poprawek, a jego agent został usunięty");
-  if (!byUser && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Limit ${a.maxRounds} rund poprawek (${reason})`);
+  if (!owner) return void setState(taskId, "awaiting_human", `PR feedback: ${reason}`);
+  if (owner.deletedAt) return void setState(taskId, "awaiting_human", "The PR needs changes, but its agent has been deleted");
+  if (!byUser && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Reached the limit of ${a.maxRounds} rework rounds (${reason})`);
   patchTask(taskId, { rounds: byUser ? 0 : task.rounds + 1 });
   if (!setState(taskId, "changes_requested")) return;
   const ok = enqueue({
@@ -110,7 +109,7 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
     key: `rework:${taskId}:${task.prSha}:${reason}${byUser ? `:${Date.now()}` : ""}`,
     payload: { feedback, reason },
   });
-  if (!ok) setState(taskId, "awaiting_human", `Ten sam problem powtórzył się dla tej samej wersji PR (${reason})`);
+  if (!ok) setState(taskId, "awaiting_human", `The same problem came back for the same PR version (${reason})`);
 }
 
 /* ---------------- Pull requesty ---------------- */
@@ -143,7 +142,7 @@ export async function evaluateReviews(taskId: string): Promise<void> {
   });
   if (!gates.some((j) => j.kind === "review") || gates.some((j) => ["queued", "running", "publishing"].includes(j.status))) return;
   const failed = gates.find((j) => j.status !== "succeeded");
-  if (failed) return void setState(taskId, "awaiting_human", `Review nie powiodło się: ${failed.error ?? "błąd agenta"}`);
+  if (failed) return void setState(taskId, "awaiting_human", `Review failed: ${failed.error ?? "agent error"}`);
 
   const blocking = gates.filter((j) => isBlockingReview(j.result));
   if (blocking.length) {
@@ -155,20 +154,20 @@ export async function evaluateReviews(taskId: string): Promise<void> {
     const cwd = getProject(task.projectId)!.repoPath;
     if ((await github.viewPr(cwd, a.repo!, task.prNumber!)).draft) await github.markReady(cwd, a.repo!, task.prNumber!);
   }
-  setState(taskId, "awaiting_merge", "PR gotowy — czeka na Twój merge");
+  setState(taskId, "awaiting_merge", "PR ready — waiting for your merge");
 }
 
 export const isBlockingReview = (r: any) => r?.verdict === "request_changes" || (r?.findings ?? []).some((f: any) => f.severity === "blocking");
 export const formatReview = (r: any) =>
-  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${f.severity === "blocking" ? "Blokujące" : "Sugestia"}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
+  [r.summary, ...(r.findings ?? []).map((f: any) => `- **${f.severity === "blocking" ? "Blocking" : "Suggestion"}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
 
 export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void> {
   let task = getTask(taskId)!;
   if (pr.state === "merged") return onMerged(task);
   if (pr.state === "closed") {
     if (task.autoState !== "awaiting_human" && task.autoState !== "closed") {
-      cancelJobs(eq(agentJobs.taskId, taskId), "PR zamknięty");
-      setState(taskId, "awaiting_human", "PR został zamknięty bez merge");
+      cancelJobs(eq(agentJobs.taskId, taskId), "PR closed");
+      setState(taskId, "awaiting_human", "The PR was closed without merging");
     }
     return;
   }
@@ -181,12 +180,12 @@ export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void>
   if (newSha && (st === "awaiting_merge" || (st === "awaiting_human" && !task.ownerAgentId))) setState(taskId, "reviewing");
   task = getTask(taskId)!;
   if (task.autoState !== "reviewing" && task.autoState !== "awaiting_merge") return;
-  if (pr.conflicting) return requestChanges(taskId, `PR ma konflikt z gałęzią ${pr.base}. Scal origin/${pr.base} do swojej gałęzi (merge, bez rebase), rozwiąż konflikty i sprawdź, że wszystko działa.`, "konflikt z gałęzią bazową");
+  if (pr.conflicting) return requestChanges(taskId, `The PR conflicts with ${pr.base}. Merge origin/${pr.base} into your branch (merge, no rebase), resolve the conflicts and check that everything works.`, "conflict with the base branch");
   if (pr.checks === "pending") return;
   if (pr.checks === "failure") {
     const a = getAutomation(task.projectId)!;
     const logs = task.ownerAgentId ? await github.failedLogs(getProject(task.projectId)!.repoPath, a.repo!, pr.failedChecks) : "";
-    return requestChanges(taskId, `Nie przeszły checki: ${pr.failedChecks.map((c) => c.name).join(", ")}.\n${logs}`, "błędne checki");
+    return requestChanges(taskId, `Failed checks: ${pr.failedChecks.map((c) => c.name).join(", ")}.\n${logs}`, "failed checks");
   }
   if (task.autoState === "reviewing") {
     requestReviews(task);
@@ -213,7 +212,7 @@ export function trackPr(projectId: string, pr: github.GhPr): Task {
 
 async function onMerged(task: Task): Promise<void> {
   if (task.autoState === "merged" || task.autoState === "closed") return;
-  cancelJobs(eq(agentJobs.taskId, task.id), "PR zmergowany");
+  cancelJobs(eq(agentJobs.taskId, task.id), "PR merged");
   patchTask(task.id, { mergedAt: Date.now() });
   if (!setState(task.id, "merged")) return;
   for (const ag of customAgents(task.projectId, "merged")) {
@@ -232,11 +231,11 @@ export async function deliver(taskId: string, version: string | null, notes = ""
   if (t.issueNumber) {
     const cwd = getProject(t.projectId)!.repoPath;
     const body = version
-      ? `Dostarczone w wersji **${version}** (PR #${t.prNumber}) i potwierdzone na stagingu.${notes ? `\n\n${notes}` : ""}`
-      : `Dostarczone w PR #${t.prNumber}.`;
+      ? `Delivered in version **${version}** (PR #${t.prNumber}) and confirmed on staging.${notes ? `\n\n${notes}` : ""}`
+      : `Delivered in PR #${t.prNumber}.`;
     await github.commentOnce(cwd, a.repo!, "issue", t.issueNumber, body, version ? "tester" : "kao", `deliver-${t.id}`, version ?? "merge");
     await github.closeIssue(cwd, a.repo!, t.issueNumber, "completed");
-    markIssueClosed(t.projectId, t.issueNumber, "Dostarczone");
+    markIssueClosed(t.projectId, t.issueNumber, "Delivered");
   }
   setState(taskId, "closed");
 }
@@ -253,7 +252,7 @@ export async function tidyWorkspaces(taskId: string, includeDev: boolean, onlyId
     const dev = w.agentAction === "develop";
     if ((dev && !includeDev) || w.takenOver || agentRunner.isAlive(w.id) || isLocked(w.id)) continue;
     if (dev && (await gitSvc.isDirty(w.worktreePath).catch(() => true))) continue;
-    await archiveWorkspace(w.id).catch((e) => console.warn(`[team] archiwizacja ${w.id}: ${e.message}`));
+    await archiveWorkspace(w.id).catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
   }
 }
 
@@ -276,14 +275,14 @@ export function activeRelease(projectId: string): Task | undefined {
 export async function createRelease(projectId: string): Promise<Task> {
   const a = getAutomation(projectId)!;
   const project = getProject(projectId)!;
-  if (!hasStaging(a)) throw new Error("staging nie jest skonfigurowany");
+  if (!hasStaging(a)) throw new Error("staging is not configured");
   await gitSvc.fetchOrigin(project.repoPath);
   const sha = await gitSvc.revParse(project.repoPath, `origin/${project.defaultBranch}`);
-  if (activeRelease(projectId)) throw new Error("trwa już inne wydanie — staging jest zajęty");
+  if (activeRelease(projectId)) throw new Error("another release is in progress — staging is busy");
   const items = unreleased(projectId);
-  if (!items.length) throw new Error("brak zmergowanych zmian do wydania");
+  if (!items.length) throw new Error("there are no merged changes to release");
   const t = createTask(projectId, {
-    title: `Wydanie (${items.length} ${items.length === 1 ? "zmiana" : "zmian"})`,
+    title: `Release (${items.length} ${items.length === 1 ? "change" : "changes"})`,
     description: items.map((i) => `- ${i.title}${i.issueNumber ? ` (#${i.issueNumber})` : ""} — PR #${i.prNumber}`).join("\n"),
     autoState: "releasing",
     autoKind: "release",
@@ -320,11 +319,11 @@ export function reopenAfterTest(taskId: string, notes: string): void {
   patchData(taskId, { verifyFailures: failures, feedback: notes, devWorkspaceId: null });
   if (failures >= 2 || !t.ownerAgentId) {
     patchTask(taskId, { prNumber: null, prSha: null, prChecks: null, mergedAt: null, releaseTaskId: null });
-    return void setState(taskId, "awaiting_human", `Poprawka nie działa na stagingu: ${notes}`);
+    return void setState(taskId, "awaiting_human", `The fix does not work on staging: ${notes}`);
   }
   patchTask(taskId, { prNumber: null, prUrl: null, prSha: null, prChecks: null, rounds: 0, mergedAt: null, releaseTaskId: null });
   setState(taskId, "ready");
-  startDevelopment(getTask(taskId)!, `Poprzednia poprawka (już na gałęzi głównej) nie działa na stagingu:\n${notes}`, `:v${failures + 1}`);
+  startDevelopment(getTask(taskId)!, `The previous fix (already on the main branch) does not work on staging:\n${notes}`, `:v${failures + 1}`);
 }
 
 export const requestHuman = (taskId: string, reason: string) => setState(taskId, "awaiting_human", reason);

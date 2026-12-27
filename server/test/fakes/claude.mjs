@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs
 import { execFileSync } from "node:child_process";
 const dir = process.env.FAKE_DIR;
 const prompt = readFileSync(0, "utf8");
-const role = prompt.match(/# Twoja rola: (.+)/)[1];
+const role = prompt.match(/# Your role: (.+)/)[1];
 const args = process.argv.slice(2);
 appendFileSync(`${dir}/claude.log`, JSON.stringify({ role, args, prompt, cwd: process.cwd(), apiKey: process.env.ANTHROPIC_API_KEY ?? null }) + "\n");
 const f = `${dir}/claude/${role}.json`;

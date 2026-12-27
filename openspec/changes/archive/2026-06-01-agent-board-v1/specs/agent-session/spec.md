@@ -1,42 +1,42 @@
 ## ADDED Requirements
 
-### Requirement: Uruchomienie sesji Claude Code w PTY per workspace
+### Requirement: Launch a Claude Code session in a PTY per workspace
 
-System SHALL uruchamiać sesję agenta Claude Code w procesie PTY z katalogiem roboczym ustawionym na `worktree_path` workspace’a.
+System SHALL launch the Claude Code agent session in a PTY process with the working directory set to the workspace's `worktree_path`.
 
-#### Scenario: Start sesji w worktree
+#### Scenario: Start a session in the worktree
 
-- **WHEN** powstaje workspace lub użytkownik startuje sesję
-- **THEN** system spawnuje proces `claude` w PTY z `cwd = worktree_path` i ustawia `runtime_status` na `running`
+- **WHEN** a workspace is created or the user starts a session
+- **THEN** the system spawns a `claude` process in a PTY with `cwd = worktree_path` and sets `runtime_status` to `running`
 
-### Requirement: Przechwycenie i zapamiętanie session_id na workspace
+### Requirement: Capture and persist the session_id on the workspace
 
-System SHALL przechwycić identyfikator sesji Claude Code i trwale zapisać go na workspace (`agent_session_id`), NIE na tasku.
+System SHALL capture the Claude Code session identifier and persist it on the workspace (`agent_session_id`), NOT on the task.
 
-#### Scenario: Zapis session_id po starcie
+#### Scenario: Save session_id after start
 
-- **WHEN** sesja Claude Code zostaje uruchomiona i tworzy plik sesji (`~/.claude/projects/<hash-cwd>/<id>.jsonl`)
-- **THEN** system wykrywa `session_id` i zapisuje go w polu `agent_session_id` danego workspace’a
+- **WHEN** the Claude Code session starts and creates a session file (`~/.claude/projects/<hash-cwd>/<id>.jsonl`)
+- **THEN** the system detects the `session_id` and saves it in the `agent_session_id` field of that workspace
 
-#### Scenario: Niepowodzenie przechwycenia session_id
+#### Scenario: Failure to capture session_id
 
-- **WHEN** system nie jest w stanie ustalić `session_id` po starcie sesji
-- **THEN** system raportuje to widocznie i pozwala spróbować ponownie, nie pozostawiając workspace’a w błędnym przekonaniu, że sesja jest wznawialna
+- **WHEN** the system is unable to determine the `session_id` after the session starts
+- **THEN** the system reports this visibly and allows a retry, without leaving the workspace in a false state where it appears resumable
 
-### Requirement: Wznawianie sesji po session_id
+### Requirement: Resume a session by session_id
 
-System SHALL umożliwiać wznowienie istniejącej sesji workspace’a przez `claude --resume <agent_session_id>` w katalogu worktree.
+System SHALL allow resuming an existing workspace session via `claude --resume <agent_session_id>` in the worktree directory.
 
-#### Scenario: Powrót do sesji
+#### Scenario: Return to a session
 
-- **WHEN** użytkownik wraca do workspace’a z zapisanym `agent_session_id` i istniejącym worktree
-- **THEN** system uruchamia `claude --resume <agent_session_id>` w `worktree_path` i podpina terminal do wznowionej rozmowy
+- **WHEN** the user returns to a workspace with a saved `agent_session_id` and an existing worktree
+- **THEN** the system runs `claude --resume <agent_session_id>` in `worktree_path` and attaches the terminal to the resumed conversation
 
-### Requirement: Śledzenie stanu runtime sesji
+### Requirement: Track session runtime state
 
-System SHALL utrzymywać `runtime_status` workspace’a odzwierciedlający stan procesu agenta: `idle`, `running`, `waiting-for-input`, `exited`.
+System SHALL maintain a workspace `runtime_status` reflecting the agent process state: `idle`, `running`, `waiting-for-input`, `exited`.
 
-#### Scenario: Zakończenie procesu agenta
+#### Scenario: Agent process exits
 
-- **WHEN** proces agenta kończy działanie
-- **THEN** system ustawia `runtime_status` na `exited` i pozostawia `agent_session_id` zapisany do późniejszego wznowienia
+- **WHEN** the agent process terminates
+- **THEN** the system sets `runtime_status` to `exited` and keeps `agent_session_id` saved for a later resume

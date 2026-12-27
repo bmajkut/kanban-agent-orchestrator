@@ -3,6 +3,7 @@ export interface Project {
   name: string;
   repoPath: string;
   defaultBranch: string;
+  defaultAgentType: string;
   createdAt: number;
   available?: boolean;
 }
@@ -25,7 +26,7 @@ export interface Task {
   priority: Priority;
   position: number;
   createdAt: number;
-  // cykl zespołu agentów (brak = task ręczny)
+  // agent team cycle (absent = manual task)
   autoState?: string | null;
   autoKind?: string | null;
   waitReason?: string | null;
@@ -56,8 +57,29 @@ export interface Workspace {
   live?: boolean;
   agentId?: string | null;
   takenOver?: boolean;
-  taskTitle?: string; // dołączany przez globalne API listy workspace'ów
-  projectName?: string; // dołączany przez globalne API listy workspace'ów
+  ptySize?: { cols: number; rows: number } | null; // current PTY geometry while the session is alive
+  taskTitle?: string; // attached by the global workspace list API
+  projectName?: string; // attached by the global workspace list API
+}
+
+export interface FsEntry {
+  name: string;
+  path: string;
+}
+
+export interface BrowseResult {
+  path: string;
+  parent: string | null;
+  exists: boolean;
+  isGitRepo: boolean;
+  entries: FsEntry[];
+  error: string | null;
+}
+
+export interface AgentTypeInfo {
+  id: string;
+  label: string;
+  supportsResume: boolean;
 }
 
 export interface DiffFile {

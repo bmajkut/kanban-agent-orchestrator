@@ -31,12 +31,12 @@ test("przejścia i checki", () => {
 
 test("runner: zły format, limit czasu z potomkami", async () => {
   await setup();
-  const run = (timeoutMs = 10_000) => runHeadless({ runId: "x", cwd: DIR, prompt: "# Twoja rola: X\n", schema: { required: ["a"] }, sessionId: "s", resume: false, permissions: "read", timeoutMs, onText: () => {} });
+  const run = (timeoutMs = 10_000) => runHeadless({ runId: "x", cwd: DIR, prompt: "# Your role: X\n", schema: { required: ["a"] }, sessionId: "s", resume: false, permissions: "read", timeoutMs, onText: () => {} });
   script("X", { out: { b: 1 } });
-  assert.match((await run()).error!, /oczekiwanym formacie/);
+  assert.match((await run()).error!, /expected format/);
   script("X", { sleep: 60_000, out: { a: 1 } });
   const t0 = Date.now();
-  assert.match((await run(1000)).error!, /limit czasu/);
+  assert.match((await run(1000)).error!, /time limit/);
   assert.ok(Date.now() - t0 < 5000);
 });
 
@@ -124,7 +124,7 @@ test("przejęcie sesji zatrzymuje agenta i blokuje jego dalsze akcje", async () 
   await until(() => calls("Developer").some((c) => c.prompt.includes("Przejmij mnie")));
   const t = task("Przejmij mnie");
   const w = db.select().from(workspaces).where(eq(workspaces.taskId, t.id)).get()!;
-  await assert.rejects(agentRunner.startOrResume(w.id), /trwa akcja/);
+  await assert.rejects(agentRunner.startOrResume(w.id), /agent action is running/);
   await good("POST", `/workspaces/${w.id}/takeover`);
   await s;
   assert.equal(task("Przejmij mnie").autoState, "awaiting_human");
@@ -153,7 +153,7 @@ test("limity, etap w użyciu, niezacommitowane zmiany", async () => {
   await good("PATCH", `/projects/${P}/automation`, { maxOpenPrs: 50 });
   script("Developer", { commit: "l.txt", dirty: "smiec.txt", out: DONE });
   await settle();
-  assert.match(task("Nad limit").waitReason!, /niezacommitowane/);
+  assert.match(task("Nad limit").waitReason!, /uncommitted/);
 });
 
 test("baza w starym schemacie jest rozszerzana bez utraty danych", () => {

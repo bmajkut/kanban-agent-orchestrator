@@ -12,10 +12,10 @@ const mk = (v: any) => good("POST", `/projects/${P}/agents`, { ...base, ...v });
 
 test("walidacja połączeń i harmonogram", () => {
   assert.equal(validateCustom({ ...base, name: "a" }), null);
-  assert.match(validateCustom({ ...base, name: "a", output: "pull_request" })!, /pełnych uprawnień/);
-  assert.match(validateCustom({ ...base, name: "a", trigger: "staging", output: "pull_request", permissions: "full" })!, /nie jest dostępny/);
-  assert.match(validateCustom({ ...base, name: "a", blocking: true })!, /blokować/);
-  assert.match(validateCustom({ ...base, name: "a", trigger: "schedule", schedule: "codziennie" })!, /harmonogram/);
+  assert.match(validateCustom({ ...base, name: "a", output: "pull_request" })!, /full permissions/);
+  assert.match(validateCustom({ ...base, name: "a", trigger: "staging", output: "pull_request", permissions: "full" })!, /not available/);
+  assert.match(validateCustom({ ...base, name: "a", blocking: true })!, /can block/);
+  assert.match(validateCustom({ ...base, name: "a", trigger: "schedule", schedule: "codziennie" })!, /schedule/);
   assert.equal(parseSchedule("weekly 8 10:00"), null);
   assert.equal(parseSchedule("daily 24:00"), null);
   const now = new Date(2026, 11, 27, 13, 30).getTime(); // niedziela

@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
 import type { Task } from "../types.ts";
-import { Btn, ErrorBox } from "../components/ui.tsx";
-import { STATE_LABEL, isWaiting, teamApi, type Waiting } from "./teamApi.ts";
+import { Btn, ErrorBanner } from "../ui.tsx";
+import { STATE_LABEL, isWaiting, teamApi, type Overview, type Waiting } from "./teamApi.ts";
 
 type T = Pick<Waiting, "id" | "autoState" | "autoKind" | "phase" | "prNumber" | "ownerAgentId">;
 
-// Przyciski decyzji użytkownika dla taska czekającego w cyklu zespołu.
+// The user's decision buttons for a task waiting in the team's cycle.
 export function DecisionBar({ t, onDone }: { t: T; onDone: () => void }) {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,21 +29,21 @@ export function DecisionBar({ t, onDone }: { t: T; onDone: () => void }) {
   const canResume = !(release && t.phase === "done") && !(t.autoState === "awaiting_merge" && !t.ownerAgentId);
   const canComment = !release && !(t.prNumber && !t.ownerAgentId);
   const merge = t.autoState === "awaiting_merge";
-  const label = merge ? "Odeślij do poprawy" : release ? "Ponów" : comment.trim() || !t.prNumber ? "Wznów pracę" : "Sprawdź ponownie";
+  const label = merge ? "Send back for changes" : release ? "Retry" : comment.trim() || !t.prNumber ? "Resume work" : "Check again";
   return (
     <div className="mt-2">
-      {error && <ErrorBox>{error}</ErrorBox>}
+      {error && <ErrorBanner>{error}</ErrorBanner>}
       <div className="flex flex-wrap items-center gap-2">
         {canComment && (
-          <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder={merge ? "Co poprawić?" : "Odpowiedź lub wskazówka dla agenta…"} className="input !mt-0 min-w-0 flex-1 basis-52" />
+          <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder={merge ? "What should change?" : "Answer or guidance for the agent…"} className="input !mt-0 min-w-0 flex-1 basis-52" />
         )}
         {canResume && (
           <Btn kind={merge ? "ghost" : "primary"} disabled={busy || (merge && !comment.trim())} onClick={() => act("resume")}>
             {label}
           </Btn>
         )}
-        <Btn disabled={busy} onClick={() => act("finish")} title="Kończy task w KAO. Nie zmienia nic na GitHubie.">
-          Zakończ
+        <Btn disabled={busy} onClick={() => act("finish")} title="Finishes the task in KAO. Changes nothing on GitHub.">
+          Finish
         </Btn>
       </div>
     </div>
@@ -67,7 +67,7 @@ export function StateBadge({ state }: { state: string }) {
   );
 }
 
-// Pasek cyklu w widoku taska — odświeża się sam.
+// Cycle bar in the task view — refreshes itself.
 export function TaskCycle({ taskId }: { taskId: string }) {
   const [t, setT] = useState<Task | null>(null);
   const load = () => api.getTask(taskId).then(setT).catch(() => {});
@@ -82,7 +82,7 @@ export function TaskCycle({ taskId }: { taskId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <StateBadge state={t.autoState} />
         <GithubLinks t={t} />
-        {t.rounds ? <span className="text-xs text-text-faint">rundy poprawek: {t.rounds}</span> : null}
+        {t.rounds ? <span className="text-xs text-text-faint">rework rounds: {t.rounds}</span> : null}
         {t.waitReason && <span className="max-h-24 overflow-y-auto whitespace-pre-wrap text-sm">{t.waitReason}</span>}
       </div>
       {t.autoData?.triageReason && <div className="mt-1 line-clamp-2 text-xs text-text-muted">Triage: {t.autoData.triageReason}</div>}
@@ -91,32 +91,48 @@ export function TaskCycle({ taskId }: { taskId: string }) {
   );
 }
 
-export function WaitingView({ items, reload, menu }: { items: Waiting[]; reload: () => void; menu: React.ReactNode }) {
+// Team page (/team): everything waiting for the user across projects, plus the global "stop".
+export function TeamView({ o, reload }: { o: Overview | null; reload: () => void }) {
+  if (!o) return <div className="flex flex-1 items-center justify-center text-text-muted">Loading…</div>;
+  const items = o.waiting;
+  const status = !o.activeInstance
+    ? "run by another KAO process"
+    : o.paused
+      ? "stopped"
+      : o.usagePausedUntil
+        ? `Claude limit until ${new Date(o.usagePausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+        : `${o.running} working`;
   return (
-    <>
-      <header className="flex items-center gap-2 border-b border-border bg-bg-elevated/60 px-3 py-3 sm:px-5">
-        {menu}
-        <h1 className="text-base font-semibold tracking-tight">Czeka na mnie</h1>
-      </header>
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="mx-auto max-w-3xl space-y-2">
-          {items.length === 0 && <p className="py-10 text-center text-text-muted">Nic nie wymaga Twojej decyzji.</p>}
-          {items.map((t) => (
-            <div key={t.id} className="rounded-xl border border-border bg-bg-elevated p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <button onClick={() => navigate(`/tasks/${t.id}`)} className="text-left text-sm font-medium hover:underline">
-                  {t.title}
-                </button>
-                <StateBadge state={t.autoState} />
-                <GithubLinks t={t} />
-                <span className="ml-auto text-xs text-text-faint">{t.projectName}</span>
-              </div>
-              {t.waitReason && <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-sm text-text-muted">{t.waitReason}</p>}
-              <DecisionBar t={t} onDone={reload} />
-            </div>
-          ))}
+    <div className="flex-1 overflow-y-auto p-4">
+      <div className="mx-auto max-w-3xl space-y-2">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-bg-elevated px-4 py-3 text-sm">
+          <span className={`h-2 w-2 rounded-full ${o.paused ? "bg-status-exited" : o.running ? "bg-status-running" : "bg-status-idle"}`} />
+          <span className="min-w-0 flex-1">Agents: {status}</span>
+          <label className="flex items-center gap-2 text-xs text-text-muted">
+            At the same time
+            <select value={o.maxConcurrency} onChange={(e) => teamApi.settings(Number(e.target.value)).then(reload)} className="h-7 rounded-md border border-border bg-bg-panel px-1.5 text-xs text-text">
+              {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n}>{n}</option>)}
+            </select>
+          </label>
+          <Btn kind={o.paused ? "primary" : "danger"} onClick={() => (o.paused ? teamApi.resume() : teamApi.stop()).then(reload)}>{o.paused ? "Resume all" : "Stop all"}</Btn>
         </div>
+        <h1 className="pb-1 text-base font-semibold tracking-tight">Waiting for me</h1>
+        {items.length === 0 && <p className="py-10 text-center text-text-muted">Nothing needs your decision.</p>}
+        {items.map((t) => (
+          <div key={t.id} className="rounded-xl border border-border bg-bg-elevated p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <button onClick={() => navigate(`/tasks/${t.id}`)} className="text-left text-sm font-medium hover:underline">
+                {t.title}
+              </button>
+              <StateBadge state={t.autoState} />
+              <GithubLinks t={t} />
+              <span className="ml-auto text-xs text-text-faint">{t.projectName}</span>
+            </div>
+            {t.waitReason && <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-sm text-text-muted">{t.waitReason}</p>}
+            <DecisionBar t={t} onDone={reload} />
+          </div>
+        ))}
       </div>
-    </>
+    </div>
   );
 }

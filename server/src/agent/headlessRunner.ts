@@ -59,7 +59,7 @@ export function renderEvent(ev: any): string {
     return (ev.message?.content ?? [])
       .map((c: any) => {
         if (c.type === "text") return `${c.text}\n`;
-        if (c.type === "tool_use" && c.name === "StructuredOutput") return `\x1b[35m[wynik]\x1b[0m\n${JSON.stringify(c.input, null, 2)}\n`;
+        if (c.type === "tool_use" && c.name === "StructuredOutput") return `\x1b[35m[result]\x1b[0m\n${JSON.stringify(c.input, null, 2)}\n`;
         if (c.type === "tool_use") return `\x1b[36m[${c.name}]\x1b[0m ${short(c.input?.command ?? c.input?.file_path ?? c.input?.pattern ?? JSON.stringify(c.input))}\n`;
         return "";
       })
@@ -180,22 +180,22 @@ export function runHeadless(o: RunOptions): Promise<RunResult> {
     proc.stdin!.on("error", () => {});
     proc.stdin!.end(o.prompt);
 
-    proc.on("error", (e) => finish({ ok: false, error: `nie udało się uruchomić claude: ${e.message}` }));
+    proc.on("error", (e) => finish({ ok: false, error: `could not start claude: ${e.message}` }));
     proc.on("close", (code) => {
       handleLine(buf);
       // Sprzątnij procesy pozostawione przez agenta (np. serwery dev uruchomione w tle).
       killGroup(proc);
-      if (timedOut) return finish({ ok: false, error: `przekroczony limit czasu (${Math.round(o.timeoutMs / 60000)} min)` });
+      if (timedOut) return finish({ ok: false, error: `time limit exceeded (${Math.round(o.timeoutMs / 60000)} min)` });
       const out = result?.structured_output;
       const valid = out && typeof out === "object" && (o.schema.required ?? []).every((k) => k in out);
       if (code === 0 && result && !result.is_error && valid) return finish({ ok: true, output: out });
       const msg = String((result?.is_error && (result.result || (result.errors ?? []).join("; "))) || stderr.trim() || "");
       if (limitRejected || /(usage|session|weekly|5-hour) limit|hit your limit|limit reached/i.test(msg)) {
-        return finish({ ok: false, rateLimited: true, resetsAt: rejectedReset, error: msg || "wyczerpany limit subskrypcji" });
+        return finish({ ok: false, rateLimited: true, resetsAt: rejectedReset, error: msg || "subscription limit reached" });
       }
       if (/No conversation found/i.test(msg)) return finish({ ok: false, sessionMissing: true, error: msg });
-      if (code === 0 && result && !valid) return finish({ ok: false, error: "agent nie zwrócił wyniku w oczekiwanym formacie" });
-      finish({ ok: false, error: short(msg, 1000) || `claude zakończył się kodem ${code}` });
+      if (code === 0 && result && !valid) return finish({ ok: false, error: "the agent did not return a result in the expected format" });
+      finish({ ok: false, error: short(msg, 1000) || `claude exited with code ${code}` });
     });
   });
 }

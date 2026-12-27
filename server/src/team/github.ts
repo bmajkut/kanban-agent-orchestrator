@@ -105,7 +105,7 @@ const toPr = (p: any): GhPr => {
 
 export async function repoInfo(cwd: string): Promise<{ repo: string; login: string }> {
   const r = await json(cwd, ["repo", "view", "--json", "nameWithOwner,viewerPermission"]);
-  if (!["ADMIN", "MAINTAIN", "WRITE"].includes(r.viewerPermission)) throw new Error(`brak prawa zapisu do ${r.nameWithOwner}`);
+  if (!["ADMIN", "MAINTAIN", "WRITE"].includes(r.viewerPermission)) throw new Error(`no write access to ${r.nameWithOwner}`);
   const login = (await gh(cwd, ["api", "user", "--jq", ".login"])).trim();
   return { repo: r.nameWithOwner, login };
 }
@@ -147,7 +147,7 @@ export async function createDraftPrOnce(
   if (existing) return existing;
   await gh(cwd, ["pr", "create", "-R", repo, "--draft", "--head", o.branch, "--base", o.base, "--title", o.title, "--body-file", "-"], signed(o.body, o.role, o.jobId));
   const pr = await find();
-  if (!pr) throw new Error("PR nie jest jeszcze widoczny na GitHubie");
+  if (!pr) throw new Error("the PR is not visible on GitHub yet");
   return pr;
 }
 
