@@ -17,6 +17,7 @@
     "pm2:status": "pm2 status agent-board",
     "pm2:logs": "pm2 logs agent-board",
     "db:generate": "drizzle-kit generate",
+    "test": "node --import tsx --test server/test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

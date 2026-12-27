@@ -6,7 +6,7 @@ import { WORKTREES_SUBDIR } from "../config.ts";
 
 const execFileAsync = promisify(execFile);
 
-async function git(cwd: string, args: string[]): Promise<string> {
+export async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -71,6 +71,32 @@ export async function worktreeAddNew(
   baseBranch: string,
 ): Promise<void> {
   await git(repoPath, ["worktree", "add", "-b", branch, worktreePath, baseBranch]);
+}
+
+// Worktree na nowej gałęzi od wskazanego commita/refa, bez śledzenia zdalnej gałęzi.
+export async function worktreeAddAt(repoPath: string, worktreePath: string, branch: string, ref: string): Promise<void> {
+  await git(repoPath, ["worktree", "add", "--no-track", "-b", branch, worktreePath, ref]);
+}
+
+// Worktree bez gałęzi (tymczasowy — akcje bez taska, np. triage).
+export async function worktreeAddDetached(repoPath: string, worktreePath: string, ref: string): Promise<void> {
+  await git(repoPath, ["worktree", "add", "--detach", worktreePath, ref]);
+}
+
+export async function fetchOrigin(repoPath: string, ...refs: string[]): Promise<void> {
+  await git(repoPath, ["fetch", "--quiet", "--tags", "origin", ...refs]);
+}
+
+export async function revParse(cwd: string, ref: string): Promise<string> {
+  return (await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`])).trim();
+}
+
+export async function isDirty(cwd: string): Promise<boolean> {
+  return (await git(cwd, ["status", "--porcelain"])).trim() !== "";
+}
+
+export async function commitsAhead(cwd: string, base: string): Promise<number> {
+  return Number((await git(cwd, ["rev-list", "--count", `${base}..HEAD`])).trim());
 }
 
 // Odtwarza worktree na ISTNIEJĄCEJ gałęzi (wznowienie po archiwizacji — ta sama ścieżka!).

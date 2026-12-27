@@ -30,6 +30,7 @@ Frontend i backend to **jeden origin** — ukrycie tego procesu za VPN chowa oba
 - Toolchain do kompilacji modułów natywnych (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
   (np. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
 - `git` (z obsługą worktree) oraz `claude` (Claude Code CLI) — workspace’y odpalają agenta
+- Dla zespołu agentów: `gh` zalogowane na koncie procesu pm2 (`gh auth status`) i działający `git push` do `origin`
 - Repozytoria projektów muszą istnieć na serwerze pod ścieżkami, które wskażesz w aplikacji (`repo_path`)
 
 ## Pierwsze uruchomienie (bootstrap)
@@ -61,6 +62,13 @@ pm2 startOrReload ecosystem.config.cjs
 ```
 Reload w trybie fork = krótki restart. Żywe sesje terminala (PTY w pamięci) zrywają się, ale
 `agent_session_id` i logi są w SQLite — po ponownym wejściu terminal wznawia się przez `--resume`.
+
+## Zespół agentów
+
+- Przed pierwszym wdrożeniem wersji z zespołem zrób kopię bazy: `sqlite3 ~/.agent-board/agent-board.db ".backup $HOME/agent-board-backup.db"`. Zmiany schematu są addytywne, a automatyzacja jest domyślnie wyłączona.
+- Restart w trakcie pracy agentów jest bezpieczny: przerwane akcje wracają do kolejki i wznawiają sesję. Wyjątkiem jest trwające wdrożenie na staging — nie jest ponawiane i czeka na decyzję użytkownika.
+- Na jednej bazie zespół prowadzi tylko jeden proces. `npm run dev` obok pm2 pokaże „prowadzi go inny proces KAO”.
+- Problemy: `pm2 logs agent-board | grep team`, stan synchronizacji w oknie „Automatyzacja”, przebiegi w historii agenta.
 
 ## Spike: WebSocket przez Tailscale Serve
 

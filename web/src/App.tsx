@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { navigate, usePath } from "./router.ts";
 import type { Project, Stage, Task, Priority, Workspace } from "./types.ts";
 import { TaskModal } from "./components/TaskModal.tsx";
 import { WorkspaceView } from "./components/WorkspaceView.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
+import { Btn, Field, Modal } from "./components/ui.tsx";
+import { TeamColumn } from "./team/TeamColumn.tsx";
+import { AutomationModal, IssuesModal } from "./team/ProjectTeam.tsx";
+import { GithubLinks, StateBadge, WaitingView } from "./team/Decision.tsx";
+import { isWaiting, teamApi, type Agent, type Automation, type Overview } from "./team/teamApi.ts";
 
 const WS_STATUS_COLOR: Record<string, string> = {
   idle: "bg-status-idle",
@@ -23,6 +28,7 @@ const prioMeta = (p: Priority) => PRIORITIES.find((x) => x.value === p) || PRIOR
 
 type Route =
   | { name: "home" }
+  | { name: "waiting" }
   | { name: "project"; projectId: string }
   | { name: "task"; taskId: string }
   | { name: "workspace"; workspaceId: string };
@@ -32,6 +38,7 @@ function parseRoute(path: string): Route {
   if (seg[0] === "projects" && seg[1]) return { name: "project", projectId: seg[1] };
   if (seg[0] === "tasks" && seg[1]) return { name: "task", taskId: seg[1] };
   if (seg[0] === "workspaces" && seg[1]) return { name: "workspace", workspaceId: seg[1] };
+  if (seg[0] === "waiting") return { name: "waiting" };
   return { name: "home" };
 }
 
@@ -47,6 +54,14 @@ export function App() {
     navigate(path);
     setSidebarOpen(false);
   };
+
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const loadOverview = () => teamApi.overview().then(setOverview).catch(() => {});
+  useEffect(() => {
+    loadOverview();
+    const t = setInterval(loadOverview, 4000);
+    return () => clearInterval(t);
+  }, []);
 
   const loadProjects = async () => setProjects(await api.listProjects());
 
@@ -106,6 +121,7 @@ export function App() {
           </div>
           <span className="font-semibold tracking-tight">agent-board</span>
         </div>
+        {overview && <TeamPanel o={overview} active={route.name === "waiting"} onOpen={() => navTo("/waiting")} reload={loadOverview} />}
         <div className="px-4 pb-1 text-xs font-medium uppercase tracking-wider text-text-faint">Projekty</div>
         <button
           onClick={() => setShowNewProject(true)}
@@ -170,6 +186,16 @@ export function App() {
             live={liveWorkspace}
             onOpenSidebar={() => setSidebarOpen(true)}
           />
+        ) : route.name === "waiting" ? (
+          <WaitingView
+            items={overview?.waiting ?? []}
+            reload={loadOverview}
+            menu={
+              <button onClick={() => setSidebarOpen(true)} title="Pokaż panel" className="-ml-1 rounded-md p-1.5 text-text-muted hover:bg-bg-hover hover:text-text md:hidden">
+                <MenuIcon />
+              </button>
+            }
+          />
         ) : project ? (
           <Board key={project.id} project={project} onProjectChanged={loadProjects} onOpenSidebar={() => setSidebarOpen(true)} />
 
@@ -200,6 +226,37 @@ export function App() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+// Stan zespołu agentów ponad projektami: sprawy do decyzji i globalny „stop”.
+function TeamPanel({ o, active, onOpen, reload }: { o: Overview; active: boolean; onOpen: () => void; reload: () => void }) {
+  const status = !o.activeInstance
+    ? "prowadzi go inny proces KAO"
+    : o.paused
+      ? "zatrzymany"
+      : o.usagePausedUntil
+        ? `limit Claude do ${new Date(o.usagePausedUntil).toLocaleTimeString("pl", { hour: "2-digit", minute: "2-digit" })}`
+        : `pracuje ${o.running}/${o.maxConcurrency}`;
+  return (
+    <div className="mx-2 mb-3 rounded-lg border border-border p-2">
+      <button onClick={onOpen} className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm transition-colors ${active ? "bg-bg-hover text-text" : "text-text-muted hover:bg-bg-hover hover:text-text"}`}>
+        Czeka na mnie
+        <span className={`rounded-md px-1.5 text-xs ${o.waiting.length ? "bg-status-waiting/20 text-status-waiting" : "bg-bg-panel text-text-faint"}`}>{o.waiting.length}</span>
+      </button>
+      <div className="mt-1 flex items-center gap-1 px-2 text-xs text-text-faint">
+        <span className="min-w-0 flex-1 truncate" title={`Zespół: ${status}`}>{status}</span>
+        <select
+          value={o.maxConcurrency}
+          onChange={(e) => teamApi.settings(Number(e.target.value)).then(reload)}
+          title="Ilu agentów może pracować jednocześnie"
+          className="rounded border border-border bg-bg-panel text-xs text-text-muted"
+        >
+          {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n}>{n}</option>)}
+        </select>
+        <Btn className="!px-2 !py-0.5 !text-xs" onClick={() => (o.paused ? teamApi.resume() : teamApi.stop()).then(reload)}>{o.paused ? "Wznów" : "Stop"}</Btn>
+      </div>
     </div>
   );
 }
@@ -283,6 +340,16 @@ function Board({
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [auto, setAuto] = useState<Automation | null>(null);
+  const [panel, setPanel] = useState<"automation" | "issues" | null>(null);
+  const dragging = useRef(false);
+
+  const loadTeam = async () => {
+    const [ag, au] = await Promise.all([teamApi.agents(project.id), teamApi.automation(project.id)]);
+    setAgents(ag);
+    setAuto(au);
+  };
 
   const load = async () => {
     const s = await api.listStages(project.id);
@@ -292,6 +359,14 @@ function Board({
   };
   useEffect(() => {
     load();
+    loadTeam().catch(() => {});
+    // Zespół zmienia board w tle. Nie odświeżamy w trakcie przeciągania.
+    const t = setInterval(() => {
+      if (dragging.current) return;
+      load().catch(() => {});
+      loadTeam().catch(() => {});
+    }, 4000);
+    return () => clearInterval(t);
   }, [project.id]);
 
   const moveTask = async (taskId: string, stageId: string) => {
@@ -328,15 +403,28 @@ function Board({
         {project.available === false && (
           <span className="flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo niedostępne</span>
         )}
+        <div className="ml-auto flex flex-shrink-0 items-center gap-2">
+          {agents.length > 0 && (
+            <>
+              <Btn onClick={() => setPanel("issues")}>Issues</Btn>
+              <Btn onClick={() => setPanel("automation")} title={auto?.lastError ?? undefined}>
+                <span className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${auto?.lastError && auto.enabled ? "bg-status-exited" : auto?.enabled ? "bg-status-running" : "bg-status-idle"}`} />
+                <span className="hidden sm:inline">Automatyzacja</span>
+                <span className="sm:hidden">Auto</span>
+              </Btn>
+            </>
+          )}
+        </div>
         <button
           onClick={openNewTask}
-          className="ml-auto flex-shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover sm:px-3.5"
+          className="flex-shrink-0 rounded-lg bg-accent px-3 py-2 text-sm font-medium text-white shadow-sm transition-colors hover:bg-accent-hover sm:px-3.5"
         >
           + Nowy task
         </button>
       </header>
 
-      <div className="flex flex-1 gap-3 overflow-x-auto p-4">
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
+        <TeamColumn projectId={project.id} agents={agents} enabled={!!auto?.enabled} reload={() => void loadTeam()} />
         {stages.map((stage) => {
           const colTasks = tasks.filter((t) => t.stageId === stage.id).sort((a, b) => a.position - b.position);
           return (
@@ -373,9 +461,10 @@ function Board({
                     <div
                       key={t.id}
                       draggable
-                      onDragStart={() => setDragTask(t.id)}
+                      onDragStart={() => { dragging.current = true; setDragTask(t.id); }}
+                      onDragEnd={() => { dragging.current = false; setDragTask(null); setDragOver(null); }}
                       onClick={() => navigate(`/tasks/${t.id}`)}
-                      className="group cursor-pointer overflow-hidden rounded-lg border border-border bg-bg-panel transition-all hover:border-border-strong hover:bg-bg-hover"
+                      className={`group cursor-pointer overflow-hidden rounded-lg border bg-bg-panel transition-all hover:border-border-strong hover:bg-bg-hover ${isWaiting(t.autoState) ? "border-status-waiting/60" : "border-border"}`}
                     >
                       <div className="flex">
                         <span className={`w-1 flex-shrink-0 ${pm.color}`} />
@@ -385,7 +474,14 @@ function Board({
                           <div className="mt-2 flex items-center gap-1.5">
                             <span className={`h-1.5 w-1.5 rounded-full ${pm.color}`} />
                             <span className="text-xs text-text-faint">{pm.label}</span>
+                            <span className="ml-auto flex items-center gap-2"><GithubLinks t={t} /></span>
                           </div>
+                          {t.autoState && t.autoState !== "closed" && (
+                            <div className="mt-2">
+                              <StateBadge state={t.autoState} />
+                              {t.waitReason && <div className="mt-1 line-clamp-2 text-xs text-status-waiting">{t.waitReason}</div>}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -409,6 +505,9 @@ function Board({
           }}
         />
       )}
+
+      {panel === "automation" && <AutomationModal projectId={project.id} stages={stages} onClose={() => setPanel(null)} onChanged={() => void loadTeam()} />}
+      {panel === "issues" && <IssuesModal projectId={project.id} enabled={!!auto?.enabled} onClose={() => setPanel(null)} onChanged={() => void load()} />}
 
       {showSettings && (
         <ProjectSettingsModal
@@ -625,26 +724,6 @@ function NewProjectModal({ onClose, onCreated }: { onClose: () => void; onCreate
 }
 
 /* ---------------- shared UI bits ---------------- */
-
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-2xl border border-border bg-bg-elevated p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-4 text-base font-semibold tracking-tight">{title}</h2>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="mb-3 block">
-      <span className="text-xs font-medium text-text-muted">{label}</span>
-      {children}
-    </label>
-  );
-}
 
 function ModalActions({ onClose, onSubmit, disabled, label }: { onClose: () => void; onSubmit: () => void; disabled: boolean; label: string }) {
   return (

@@ -31,6 +31,26 @@ Pełna procedura bezpiecznego uruchomienia: **[DEPLOY.md](./DEPLOY.md)**. Skrót
 - Cykl życia workspace: archiwizuj (zwolnij dysk, zachowaj historię) / wznów / usuń
 - Kaskadowe usuwanie taska (worktree + historia, opcjonalnie gałęzie)
 - Powrót do sesji agenta po `session_id` (`--resume`)
+- **Zespół agentów** per projekt, który sam prowadzi cykl pracy nad repo na GitHubie (niżej)
+
+## Zespół agentów
+
+Kolumna „Zespół” na boardzie. Monitor co 2 minuty odczytuje GitHuba (`gh`), a dyspozytor w backendzie uruchamia agentów nieinteraktywnie (`claude -p`, w ramach subskrypcji):
+
+```
+issue → Triage → task → Developer → draft PR → Reviewer ⇄ poprawki → Twój merge
+      → Release (staging) → Tester → zamknięcie issue / nowe issues
+```
+
+1. **Utwórz zespół** na boardzie i opisz zachowanie agentów (karta agenta → „Zachowanie”).
+2. W **Automatyzacja** sprawdź etapy, opcjonalnie ustaw staging, i kliknij **Włącz**.
+3. Sprawy do decyzji zbiera widok **Czeka na mnie**. Przycisk **Stop** zatrzymuje wszystkich agentów.
+
+- Issue odłożone przez Triage zostaje na GitHubie z komentarzem. Twój nowy komentarz albo „Triage ponownie” uruchamia kolejną ocenę.
+- Własnych agentów dodaje „+ Agent”: wybierasz, kiedy działają, co robią z wynikiem i czy blokują PR.
+- KAO nigdy nie robi merge ani wdrożenia na produkcję.
+
+> **Bezpieczeństwo:** Developer, Tester i agenci z pełnymi uprawnieniami działają na Twoim koncie systemowym. Zaufanymi autorami mogą być tylko osoby, którym dał(a)byś dostęp do serwera. Włącz na GitHubie ochronę gałęzi głównej. Repo otwarte na obcych wymaga wcześniej izolacji agentów.
 
 ## Stack
 
@@ -40,6 +60,7 @@ TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle
 
 - Node ≥ 22, `git` (z obsługą worktree)
 - **Claude Code CLI** (`claude`) zalogowany na hoście
+- Dla zespołu agentów: **GitHub CLI** (`gh`) zalogowane, z prawem zapisu do repo, oraz `git push` do `origin` bez pytania o hasło
 - Do kompilacji modułów natywnych (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
 
 ## Szybki start (dev)
@@ -48,7 +69,7 @@ TypeScript full-stack: **Node + Hono + WebSocket + node-pty**, **SQLite (Drizzle
 npm install
 npm run dev        # backend :3001 + Vite :5174 (proxy /api, /ws)
 ```
-Otwórz http://localhost:5174 → utwórz projekt (wskaż katalog swojego repo) → task → workspace.
+Testy: `npm test` (atrapy `gh` i `claude`, osobna baza). Otwórz http://localhost:5174 → utwórz projekt (wskaż katalog swojego repo) → task → workspace.
 
 ## Produkcja (serwer, za Tailscale, port 80)
 

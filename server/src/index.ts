@@ -7,6 +7,13 @@ import { fileURLToPath } from "node:url";
 import { api } from "./routes/api.ts";
 import { agentRunner } from "./agent/agentRunner.ts";
 import { PORT, HOST } from "./config.ts";
+import { subscribe } from "./agent/logHub.ts";
+import { startDispatcher } from "./team/dispatcher.ts";
+import { startMonitor } from "./team/monitor.ts";
+import { getJob, readJobLog } from "./team/store.ts";
+import { db } from "./db/index.ts";
+import { workspaces } from "./db/schema.ts";
+import { eq } from "drizzle-orm";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = join(__dirname, "..", "public");
@@ -64,12 +71,28 @@ const wss = new WebSocketServer({ noServer: true });
 wss.on("connection", async (ws, req: any) => {
   const url = new URL(req.url, "http://localhost");
   const workspaceId = url.searchParams.get("workspaceId");
+  const jobId = url.searchParams.get("jobId");
+  if (jobId && getJob(jobId)) {
+    // Przebieg akcji agenta — podgląd tylko do odczytu.
+    const out = { send: (data: string) => ws.readyState === ws.OPEN && ws.send(data) };
+    out.send(readJobLog(jobId));
+    ws.on("close", subscribe(`job:${jobId}`, out));
+    return;
+  }
   if (!workspaceId) {
     ws.close();
     return;
   }
 
   const client = { send: (data: string) => ws.readyState === ws.OPEN && ws.send(data) };
+
+  const row = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
+  if (row?.agentId && !row.takenOver) {
+    // Workspace agenta: podgląd na żywo, bez startu PTY (terminal dopiero po „Przejmij”).
+    client.send(agentRunner.replayFromDb(workspaceId));
+    ws.on("close", subscribe(`ws:${workspaceId}`, client));
+    return;
+  }
 
   if (!agentRunner.isAlive(workspaceId)) {
     try {
@@ -99,3 +122,5 @@ wss.on("connection", async (ws, req: any) => {
 
   ws.on("close", () => agentRunner.detach(workspaceId, client));
 });
+
+startDispatcher(startMonitor);

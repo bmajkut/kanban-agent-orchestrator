@@ -4,6 +4,8 @@ import type { Task, Workspace, Stage, Priority } from "../types.ts";
 import { Terminal } from "./Terminal.tsx";
 import { DiffView } from "./DiffView.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { TaskCycle } from "../team/Decision.tsx";
+import { TakeOver } from "../team/TakeOver.tsx";
 
 const STATUS_COLOR: Record<string, string> = {
   idle: "bg-status-idle",
@@ -52,8 +54,8 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
 
   // Po wybraniu aktywnego workspace'a startujemy/wznawiamy sesję, by terminal był żywy.
   useEffect(() => {
-    if (sel && sel.status === "active") api.startSession(sel.id).then(reload).catch(() => {});
-  }, [selected]);
+    if (sel && sel.status === "active" && (!sel.agentId || sel.takenOver)) api.startSession(sel.id).then(reload).catch(() => {});
+  }, [selected, sel?.takenOver]);
 
   const createWorkspace = async (opts: { name?: string; mode?: "new" | "existing"; branch?: string; baseBranch?: string }) => {
     setError(null);
@@ -134,6 +136,7 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
           </div>
         </div>
 
+        <TaskCycle taskId={task.id} />
         {error && <div className="bg-status-exited/15 px-5 py-2 text-sm text-status-exited">{error}</div>}
 
         <div className="relative flex min-h-0 flex-1">
@@ -199,6 +202,7 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
                     Diff
                   </Tab>
                   <div className="ml-auto flex items-center gap-1">
+                    <TakeOver workspace={sel} onDone={reload} />
                     {sel.status === "active" ? (
                       <ActionBtn onClick={() => setShowArchive(true)}>Archiwizuj</ActionBtn>
                     ) : (
@@ -217,12 +221,12 @@ export function TaskModal({ task: initialTask, stages, onClose }: { task: Task; 
                 </div>
                 <WorkspaceMeta workspace={sel} />
                 <div className="min-h-0 flex-1">
-                  {sel.status === "archived" ? (
+                  {sel.status === "archived" && (!sel.agentId || tab === "diff") ? (
                     <div className="p-8 text-center text-text-muted">
                       Workspace zarchiwizowany (worktree usunięty z dysku). Kliknij <b>Wznów</b>, aby odtworzyć worktree i sesję.
                     </div>
                   ) : tab === "terminal" ? (
-                    <Terminal key={sel.id} workspaceId={sel.id} />
+                    <Terminal key={`${sel.id}:${sel.takenOver}`} workspaceId={sel.id} />
                   ) : (
                     <DiffView key={sel.id} workspaceId={sel.id} />
                   )}

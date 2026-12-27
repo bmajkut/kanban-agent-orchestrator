@@ -22,6 +22,12 @@ Tailnet (Tailscale) jest **jedyną** granicą bezpieczeństwa. Dlatego:
 - **NIGDY** nie wystawiaj poza tailnet (żadnego `tailscale funnel`, port-forwardu, publicznego bindu).
 - Jedyne wejście produkcyjne: `tailscale serve --bg --http=80 http://127.0.0.1:3001`.
 
+### Zespół agentów
+- Kod: `server/src/team/` (monitor, dyspozytor, reguły cyklu), `server/src/agent/headlessRunner.ts`, `web/src/team/`. Testy: `npm test`.
+- **NIGDY** nie dodawaj automatycznego merge ani wdrożeń produkcyjnych — to decyzje użytkownika.
+- **NIGDY** nie rozszerzaj zaufanych autorów na obcych bez izolacji agentów (działają w YOLO na koncie systemowym).
+- Zapisy na GitHubie wykonuje backend i muszą być idempotentne (znacznik `kao:job`), bo publikacja bywa ponawiana.
+
 ## Konfiguracja (env)
 - `PORT` (domyślnie 3001), `HOST` (dev `0.0.0.0`, prod `127.0.0.1`).
 - `AGENT_BOARD_DATA_DIR` (domyślnie `~/.agent-board`) — baza SQLite.

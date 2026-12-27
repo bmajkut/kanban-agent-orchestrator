@@ -3,6 +3,7 @@ import { api } from "../api.ts";
 import type { Workspace } from "../types.ts";
 import { Terminal } from "./Terminal.tsx";
 import { DiffView } from "./DiffView.tsx";
+import { TakeOver } from "../team/TakeOver.tsx";
 
 const STATUS_COLOR: Record<string, string> = {
   idle: "bg-status-idle",
@@ -23,9 +24,9 @@ export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspa
 
   // Po wejściu w workspace startujemy/wznawiamy sesję agenta, by terminal był żywy.
   useEffect(() => {
-    if (workspace.status === "active") api.startSession(workspace.id).catch(() => {});
+    if (workspace.status === "active" && (!workspace.agentId || workspace.takenOver)) api.startSession(workspace.id).catch(() => {});
     setTab("terminal");
-  }, [workspace.id]);
+  }, [workspace.id, workspace.takenOver]);
 
   return (
     <div className="flex h-full flex-col">
@@ -45,6 +46,7 @@ export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspa
         <span className="hidden flex-shrink-0 text-xs text-text-faint sm:inline">{STATUS_LABEL[workspace.runtimeStatus] ?? workspace.runtimeStatus}</span>
         {workspace.taskTitle && <span className="hidden truncate text-xs text-text-faint lg:inline">· {workspace.taskTitle}</span>}
         <div className="ml-auto flex flex-shrink-0 items-center gap-1">
+          <TakeOver workspace={workspace} />
           <Tab active={tab === "terminal"} onClick={() => setTab("terminal")}>
             Terminal
           </Tab>
@@ -54,12 +56,12 @@ export function WorkspaceView({ workspace, onOpenSidebar }: { workspace: Workspa
         </div>
       </header>
       <div className="min-h-0 flex-1">
-        {workspace.status === "archived" ? (
+        {workspace.status === "archived" && (!workspace.agentId || tab === "diff") ? (
           <div className="p-8 text-center text-text-muted">
             Workspace zarchiwizowany (worktree usunięty z dysku). Otwórz task, aby go wznowić.
           </div>
         ) : tab === "terminal" ? (
-          <Terminal key={workspace.id} workspaceId={workspace.id} />
+          <Terminal key={`${workspace.id}:${workspace.takenOver}`} workspaceId={workspace.id} />
         ) : (
           <DiffView key={workspace.id} workspaceId={workspace.id} />
         )}

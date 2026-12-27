@@ -21,6 +21,10 @@ export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
 // Podkatalog w repo projektu, w którym tworzymy worktree per workspace.
 export const WORKTREES_SUBDIR = ".worktrees";
 
+// Binaria narzędzi (nadpisywalne w testach).
+export const CLAUDE_BIN = process.env.AGENT_BOARD_CLAUDE_BIN || "claude";
+export const GH_BIN = process.env.AGENT_BOARD_GH_BIN || "gh";
+
 // Tryb "YOLO" — agent nie pyta o zgodę na każdy ruch (jak vibe-kanban).
 // Domyślnie włączony; wyłącz ustawiając AGENT_BOARD_YOLO=false.
 export const YOLO = process.env.AGENT_BOARD_YOLO !== "false";

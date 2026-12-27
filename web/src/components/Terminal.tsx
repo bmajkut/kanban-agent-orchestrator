@@ -3,7 +3,8 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 
 // Żywy terminal agenta: WebSocket <-> PTY, z replay bufora po stronie serwera.
-export function Terminal({ workspaceId }: { workspaceId: string }) {
+// Z `jobId` pokazuje przebieg akcji agenta (tylko do odczytu).
+export function Terminal({ workspaceId, jobId }: { workspaceId?: string; jobId?: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -21,7 +22,7 @@ export function Terminal({ workspaceId }: { workspaceId: string }) {
     fit.fit();
 
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws?workspaceId=${workspaceId}`);
+    const ws = new WebSocket(`${proto}://${location.host}/ws?${jobId ? `jobId=${jobId}` : `workspaceId=${workspaceId}`}`);
 
     const sendResize = () => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -53,7 +54,7 @@ export function Terminal({ workspaceId }: { workspaceId: string }) {
       ws.close();
       term.dispose();
     };
-  }, [workspaceId]);
+  }, [workspaceId, jobId]);
 
   return <div ref={ref} className="h-full w-full overflow-hidden bg-bg p-1" />;
 }

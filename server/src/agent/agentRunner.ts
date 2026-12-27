@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/index.ts";
 import { workspaces, terminalLogs, tasks } from "../db/schema.ts";
 import { YOLO } from "../config.ts";
+import { isLocked } from "./sessionLocks.ts";
 
 const require = createRequire(import.meta.url);
 // node-pty jest CJS — ładujemy przez require dla pewnej interoperacyjności.
@@ -46,6 +47,8 @@ class AgentRunner {
 
     const ws = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
     if (!ws) throw new Error("workspace not found");
+    if (isLocked(workspaceId)) throw new Error("w tym workspace trwa akcja agenta");
+    if (ws.agentId && !ws.takenOver) throw new Error("to workspace agenta — użyj „Przejmij”");
     if (!ws.worktreePath) throw new Error("workspace has no worktree on disk (archived?)");
 
     let sessionId = ws.agentSessionId;

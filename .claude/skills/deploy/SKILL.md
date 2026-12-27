@@ -35,6 +35,8 @@ pm2 startOrReload ecosystem.config.cjs
 ```
 Uwaga: reload w trybie fork = krótki restart. Żywe sesje terminala (PTY w pamięci) zrywają się, ale `agent_session_id` i logi są w DB — po reconnect terminal wznawia się przez `--resume`.
 
+> Pierwsze wdrożenie wersji z zespołem agentów: najpierw kopia bazy, potem sprawdź `gh auth status` (DEPLOY.md → „Zespół agentów”).
+
 ### Restart / stop
 ```bash
 pm2 reload agent-board     # ponowne wczytanie (krótki blip)

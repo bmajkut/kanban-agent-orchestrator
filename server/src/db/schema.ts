@@ -28,6 +28,21 @@ export const tasks = sqliteTable("tasks", {
   priority: text("priority").notNull().default("medium"),
   position: integer("position").notNull().default(0),
   createdAt: integer("created_at").notNull().default(now),
+  // --- cykl zespołu agentów (null = task ręczny, poza automatyzacją) ---
+  autoState: text("auto_state"),
+  autoKind: text("auto_kind"), // issue | pr | release | custom
+  waitReason: text("wait_reason"),
+  issueNumber: integer("issue_number"),
+  issueUrl: text("issue_url"),
+  prNumber: integer("pr_number"),
+  prUrl: text("pr_url"),
+  prSha: text("pr_sha"),
+  prChecks: text("pr_checks"),
+  rounds: integer("rounds").notNull().default(0),
+  ownerAgentId: text("owner_agent_id"),
+  mergedAt: integer("merged_at"),
+  releaseTaskId: text("release_task_id"),
+  autoData: text("auto_data", { mode: "json" }).$type<Record<string, any>>(),
 });
 
 // runtime_status: idle | running | waiting-for-input | exited
@@ -45,6 +60,9 @@ export const workspaces = sqliteTable("workspaces", {
   status: text("status").notNull().default("active"),
   isPrimary: integer("is_primary", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at").notNull().default(now),
+  agentId: text("agent_id"),
+  agentAction: text("agent_action"),
+  takenOver: integer("taken_over", { mode: "boolean" }).notNull().default(false),
 });
 
 export const terminalLogs = sqliteTable("terminal_logs", {
@@ -54,6 +72,113 @@ export const terminalLogs = sqliteTable("terminal_logs", {
   ts: integer("ts").notNull().default(now),
 });
 
+export const agents = sqliteTable("agents", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull(),
+  kind: text("kind").notNull(), // core | custom
+  role: text("role").notNull(), // triage | developer | reviewer | release | tester | custom
+  name: text("name").notNull(),
+  instruction: text("instruction").notNull(),
+  model: text("model"),
+  timeoutMin: integer("timeout_min").notNull().default(60),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  trigger: text("trigger"), // pr_version | merged | staging | schedule | manual (tylko custom)
+  schedule: text("schedule"),
+  output: text("output"), // report | pr_comment | issues | pull_request (tylko custom)
+  permissions: text("permissions").notNull(), // read | full
+  blocking: integer("blocking", { mode: "boolean" }).notNull().default(false),
+  scheduleCursor: integer("schedule_cursor"), // ms — ostatni obsłużony termin
+  createdAt: integer("created_at").notNull(),
+  deletedAt: integer("deleted_at"),
+});
+
+// status: queued | running | publishing | succeeded | failed | cancelled
+export const agentJobs = sqliteTable("agent_jobs", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull(),
+  agentId: text("agent_id").notNull(),
+  issueId: text("issue_id"),
+  taskId: text("task_id"),
+  workspaceId: text("workspace_id"),
+  kind: text("kind").notNull(), // triage | develop | rework | review | release | test | custom
+  dedupeKey: text("dedupe_key").notNull().unique(),
+  status: text("status").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  publishAttempts: integer("publish_attempts").notNull().default(0),
+  notBefore: integer("not_before").notNull().default(0),
+  payload: text("payload", { mode: "json" }).$type<Record<string, any>>().notNull(),
+  result: text("result", { mode: "json" }).$type<any>(),
+  error: text("error"),
+  sessionId: text("session_id"),
+  pid: integer("pid"),
+  createdAt: integer("created_at").notNull(),
+  startedAt: integer("started_at"),
+  finishedAt: integer("finished_at"),
+});
+
+export const agentJobLogs = sqliteTable("agent_job_logs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  jobId: text("job_id").notNull(),
+  chunk: text("chunk").notNull(),
+});
+
+export interface IssueComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
+// triage_status: none | queued | accepted | declined | closed | error
+export const githubIssues = sqliteTable("github_issues", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull(),
+  number: integer("number").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  author: text("author").notNull(),
+  url: text("url").notNull(),
+  state: text("state").notNull(), // open | closed
+  trusted: integer("trusted", { mode: "boolean" }).notNull(),
+  comments: text("comments", { mode: "json" }).$type<IssueComment[]>().notNull(),
+  lastUserCommentId: text("last_user_comment_id"),
+  triageStatus: text("triage_status").notNull().default("none"),
+  triageReason: text("triage_reason"),
+  triageResult: text("triage_result", { mode: "json" }).$type<any>(),
+  taskId: text("task_id"),
+  createdAt: text("created_at").notNull(),
+});
+
+export const projectAutomation = sqliteTable("project_automation", {
+  projectId: text("project_id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  since: text("since"), // punkt startowy (ISO) — pierwsze włączenie
+  repo: text("repo"),
+  login: text("login"),
+  trustedAuthors: text("trusted_authors").notNull().default(""),
+  stageTodo: text("stage_todo"),
+  stageProgress: text("stage_progress"),
+  stageReview: text("stage_review"),
+  stageDone: text("stage_done"),
+  stagingDeployCommand: text("staging_deploy_command").notNull().default(""),
+  stagingUrl: text("staging_url").notNull().default(""),
+  healthcheckUrl: text("healthcheck_url").notNull().default(""),
+  releaseMinPrs: integer("release_min_prs").notNull().default(3),
+  releaseMaxAgeH: integer("release_max_age_h").notNull().default(24),
+  maxRounds: integer("max_rounds").notNull().default(3),
+  maxOpenPrs: integer("max_open_prs").notNull().default(3),
+  maxIssuesPerRun: integer("max_issues_per_run").notNull().default(5),
+  untrustedPrs: text("untrusted_prs", { mode: "json" }).$type<{ number: number; title: string; author: string; url: string }[]>(),
+  lastSyncAt: integer("last_sync_at"),
+  lastError: text("last_error"),
+});
+
+export const appState = sqliteTable("app_state", { key: text("key").primaryKey(), value: text("value").notNull() });
+
+export type Agent = typeof agents.$inferSelect;
+export type AgentJob = typeof agentJobs.$inferSelect;
+export type GithubIssue = typeof githubIssues.$inferSelect;
+export type Automation = typeof projectAutomation.$inferSelect;
 export type Project = typeof projects.$inferSelect;
 export type Stage = typeof stages.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
