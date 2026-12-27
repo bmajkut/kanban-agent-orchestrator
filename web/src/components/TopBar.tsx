@@ -95,7 +95,12 @@ export function TopBar({
             open === "projects" ? "border-accent bg-bg-hover ring-2 ring-accent/25" : "border-border-strong bg-bg-panel hover:bg-bg-hover"
           }`}
         >
-          {project ? (
+          {view === "monitor" ? (
+            // Monitor shows workspaces from every project; picking one here goes to its board.
+            <span className="truncate font-semibold" title="Monitor shows workspaces from all projects">
+              All projects
+            </span>
+          ) : project ? (
             <>
               <span className={`h-[7px] w-[7px] flex-shrink-0 rounded-full ${project.available === false ? "bg-status-exited" : "bg-status-running"}`} />
               <span className="truncate font-semibold">{project.name}</span>

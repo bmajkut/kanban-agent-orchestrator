@@ -7,15 +7,16 @@ import { DiffView } from "./DiffView.tsx";
 import { Terminal } from "./Terminal.tsx";
 import { CreateWorkspaceModal, EditTaskModal } from "./TaskDialogs.tsx";
 import { useWorkspaceActions } from "./WorkspaceActions.tsx";
-import { BranchIcon, ChevronDownIcon, PRIORITIES, PlusIcon, STATUS_LABEL, agentLabel, copyText, prioMeta, statusDot, useEscape } from "../ui.tsx";
+import { CloseIcon, PRIORITIES, PlusIcon, STATUS_LABEL, agentLabel, copyText, formatDate, prioMeta, statusDot, useEscape } from "../ui.tsx";
 
-const DESC_KEY = "agent-board:task-description-open";
+const DETAILS_KEY = "agent-board:task-details-open";
 
-// The one task screen (/tasks/:id, /workspaces/:id[/diff]) — compact by design:
-//   row 1  ← Board · title · status · priority · Edit · Delete
-//   row 2  description (collapsed to one line, expandable)
-//   row 3  workspace tabs · "+ New workspace" · Terminal/Diff · branch · ⋯
-//   rest   terminal / diff
+// The one task screen (/tasks/:id, /workspaces/:id[/diff]):
+//   one bar  ← Board · task title · workspace tabs · + · Terminal/Diff · ⋮ · Task details
+//   rest     terminal / diff on the full width and height
+// "Task details" (or a click on the title) slides a panel over the terminal from the right:
+// status, priority, the description and the workspace list, each list scrolling on its own so
+// the panel always fits the window. The panel overlays the terminal — the PTY is not resized.
 export function TaskScreen({
   taskId,
   workspaceId,
@@ -39,7 +40,7 @@ export function TaskScreen({
   const [showCreate, setShowCreate] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
   const [deleteBranches, setDeleteBranches] = useState(false);
-  const [descOpen, setDescOpen] = useState(() => localStorage.getItem(DESC_KEY) === "true");
+  const [detailsOpen, setDetailsOpen] = useState(() => localStorage.getItem(DETAILS_KEY) === "true");
   const [diffStat, setDiffStat] = useState<{ additions: number; deletions: number } | null>(null);
   const wsActions = useWorkspaceActions({
     onChanged: reloadWorkspaces,
@@ -51,8 +52,20 @@ export function TaskScreen({
     },
   });
 
+  function toggleDetails(next?: boolean) {
+    setDetailsOpen((v) => {
+      const open = next ?? !v;
+      localStorage.setItem(DETAILS_KEY, String(open));
+      return open;
+    });
+  }
+
   const anyDialog = showEdit || showCreate || showDelete || !!wsActions.dialogs;
-  useEscape(useCallback(onBoard, [onBoard]), !anyDialog);
+  // Esc (outside the terminal): close the details panel first, then back to the board.
+  useEscape(
+    useCallback(() => (detailsOpen ? toggleDetails(false) : onBoard()), [detailsOpen, onBoard]),
+    !anyDialog,
+  );
 
   const sel = workspaces.find((w) => w.id === workspaceId) ?? null;
   const selActive = sel?.status === "active";
@@ -95,11 +108,6 @@ export function TaskScreen({
     }
   };
 
-  const toggleDesc = () =>
-    setDescOpen((v) => {
-      localStorage.setItem(DESC_KEY, String(!v));
-      return !v;
-    });
 
   if (loadError) return <div className="flex flex-1 items-center justify-center text-text-muted">Task not found (it may have been deleted).</div>;
   if (!task) return <div className="flex flex-1 items-center justify-center text-text-muted">Loading task…</div>;
@@ -108,70 +116,28 @@ export function TaskScreen({
   const selectCls =
     "h-7 rounded-md border border-border bg-bg-panel px-1.5 text-xs text-text outline-none hover:border-border-strong focus:border-accent";
 
+  const deleteTask = () => {
+    setDeleteBranches(false);
+    setShowDelete(true);
+  };
+  const sectionTitle = "text-[11px] font-semibold uppercase tracking-wider text-text-faint";
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* row 1: task header */}
-      <div className="flex flex-shrink-0 items-center gap-2 border-b border-border bg-bg-elevated px-2 py-1.5 sm:px-3">
+      {/* the one bar: back · title · workspace tabs · Terminal/Diff · ⋮ · Task details */}
+      <div className="flex flex-shrink-0 items-center gap-1.5 border-b border-border bg-bg-elevated px-2 py-1 sm:px-3">
         <button onClick={onBoard} title="Back to board (Esc)" className="h-7 flex-shrink-0 rounded-md px-2 text-sm text-text-muted hover:bg-bg-hover hover:text-text">
           ←<span className="hidden sm:inline"> Board</span>
         </button>
-        <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{task.title}</h1>
-        <select value={task.stageId} onChange={(e) => update({ stageId: e.target.value })} aria-label="Status" className={selectCls}>
-          {stages.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <label className="relative hidden flex-shrink-0 items-center sm:flex">
-          <span className={`pointer-events-none absolute left-2 h-1.5 w-1.5 rounded-sm ${pm.color}`} />
-          <select value={task.priority} onChange={(e) => update({ priority: e.target.value as Priority })} aria-label="Priority" className={`${selectCls} pl-5`}>
-            {PRIORITIES.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button onClick={() => setShowEdit(true)} className="h-7 flex-shrink-0 rounded-md px-2 text-xs text-text-muted hover:bg-bg-hover hover:text-text">
-          Edit
-        </button>
         <button
-          onClick={() => {
-            setDeleteBranches(false);
-            setShowDelete(true);
-          }}
-          className="h-7 flex-shrink-0 rounded-md px-2 text-xs text-status-exited/80 hover:bg-status-exited/10 hover:text-status-exited"
+          onClick={() => toggleDetails()}
+          title="Show task details"
+          className="h-7 min-w-0 max-w-[40%] flex-shrink rounded-md px-2 text-left text-[14px] font-semibold tracking-tight hover:bg-bg-hover sm:max-w-[320px]"
         >
-          Delete
+          <span className="block truncate">{task.title}</span>
         </button>
-      </div>
-
-      {/* row 2: description, one line until expanded */}
-      <button
-        onClick={toggleDesc}
-        aria-expanded={descOpen}
-        title={descOpen ? "Collapse description" : "Expand description"}
-        className="group flex flex-shrink-0 items-start gap-2 border-b border-border bg-bg-elevated px-3 py-1.5 text-left hover:bg-bg-panel sm:px-4"
-      >
-        <ChevronDownIcon size={13} className={`mt-[3px] flex-shrink-0 text-text-faint transition-transform ${descOpen ? "" : "-rotate-90"}`} />
-        {task.description ? (
-          <span
-            className={`min-w-0 flex-1 text-[13px] leading-5 text-text-muted group-hover:text-text ${
-              descOpen ? "max-h-[30vh] overflow-y-auto whitespace-pre-wrap" : "truncate"
-            }`}
-          >
-            {task.description}
-          </span>
-        ) : (
-          <span className="flex-1 text-[13px] leading-5 text-text-faint">No description — use Edit to add one (it becomes the agent's first prompt).</span>
-        )}
-      </button>
-      {error && <div className="flex-shrink-0 bg-status-exited/15 px-4 py-1.5 text-sm text-status-exited">{error}</div>}
-
-      {/* row 3: workspace tabs + workspace toolbar */}
-      <div className="flex flex-shrink-0 items-center gap-1 border-b border-border px-2 sm:px-3">
-        <div role="tablist" aria-label="Workspaces" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto py-1">
+        <span className="mx-1 hidden h-[18px] w-px flex-shrink-0 bg-border-strong sm:block" />
+        <div role="tablist" aria-label="Workspaces" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
           {workspaces.map((w) => {
             const active = w.id === workspaceId;
             return (
@@ -193,70 +159,191 @@ export function TaskScreen({
             );
           })}
           {workspaces.length > 0 && (
-          <button
-            onClick={() => setShowCreate(true)}
-            title="New workspace — a new branch + worktree with its own agent session"
-            className="flex h-7 flex-shrink-0 items-center gap-1 rounded-md px-2 text-[13px] text-text-muted hover:bg-bg-panel hover:text-text"
-          >
-            <PlusIcon size={13} />
-            <span className="hidden md:inline">New workspace</span>
-          </button>
+            <button
+              onClick={() => setShowCreate(true)}
+              title="New workspace — a new branch + worktree with its own agent session"
+              aria-label="New workspace"
+              className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-text-muted hover:bg-bg-panel hover:text-text"
+            >
+              <PlusIcon size={14} />
+            </button>
           )}
         </div>
 
         {sel && (
-          <div className="flex flex-shrink-0 items-center gap-1.5 py-1">
-            <span className="hidden min-w-0 max-w-[260px] items-center gap-1 truncate font-mono text-[11px] text-text-faint lg:flex" title={`from ${sel.baseBranch}`}>
-              <BranchIcon size={11} className="flex-shrink-0 text-accent-hover" />
-              <span className="truncate">{sel.branch}</span>
-            </span>
-            <div className="flex rounded-md border border-border p-px">
+          <>
+            <div className="flex flex-shrink-0 rounded-md border border-border p-px">
               <SegButton active={tab === "terminal"} onClick={() => onTab("terminal")}>
                 Terminal
               </SegButton>
               <SegButton active={tab === "diff"} onClick={() => onTab("diff")}>
                 Diff
                 {diffStat && (diffStat.additions > 0 || diffStat.deletions > 0) && (
-                  <span className="ml-1 font-mono text-[11px]">
+                  <span className="ml-1 hidden font-mono text-[11px] sm:inline">
                     <span className="text-status-running">+{diffStat.additions}</span> <span className="text-status-exited">−{diffStat.deletions}</span>
                   </span>
                 )}
               </SegButton>
             </div>
             {wsActions.renderMenu(sel, {
-              className: "relative",
+              className: "relative flex-shrink-0",
               alwaysVisible: true,
               extraItems: [
                 { label: "Copy branch name", onClick: () => copyText(sel.branch) },
                 ...(sel.worktreePath ? [{ label: "Copy worktree path", onClick: () => copyText(sel.worktreePath!) }] : []),
               ],
             })}
-          </div>
+          </>
         )}
+        <button
+          onClick={() => toggleDetails()}
+          aria-pressed={detailsOpen}
+          aria-controls="task-details"
+          title="Task details"
+          className={`flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+            detailsOpen ? "border-accent bg-accent/20 text-text" : "border-border-strong text-text-muted hover:bg-bg-hover hover:text-text"
+          }`}
+        >
+          <PanelIcon />
+          <span className="hidden md:inline">Task details</span>
+        </button>
       </div>
+      {error && <div className="flex-shrink-0 bg-status-exited/15 px-4 py-1.5 text-sm text-status-exited">{error}</div>}
 
-      {/* rest: terminal / diff */}
-      <div className="min-h-0 flex-1">
-        {sel ? (
-          sel.status === "archived" ? (
-            <div className="p-8 text-center text-text-muted">
-              Workspace archived (worktree removed from disk). Open its <b>⋮</b> menu and click <b>Resume</b> to recreate the worktree and session.
-            </div>
-          ) : tab === "terminal" ? (
-            <Terminal key={sel.id} workspaceId={sel.id} />
+      <div className="relative min-h-0 flex-1">
+        {/* terminal / diff on the full area */}
+        <div className="absolute inset-0">
+          {sel ? (
+            sel.status === "archived" ? (
+              <div className="p-8 text-center text-text-muted">
+                Workspace archived (worktree removed from disk). Open its <b>⋮</b> menu and click <b>Resume</b> to recreate the worktree and session.
+              </div>
+            ) : tab === "terminal" ? (
+              <Terminal key={sel.id} workspaceId={sel.id} />
+            ) : (
+              <DiffView key={sel.id} workspaceId={sel.id} />
+            )
+          ) : workspaces.length ? (
+            <div className="flex h-full items-center justify-center text-text-muted">Loading workspace…</div>
           ) : (
-            <DiffView key={sel.id} workspaceId={sel.id} />
-          )
-        ) : workspaces.length ? (
-          <div className="flex h-full items-center justify-center text-text-muted">Loading workspace…</div>
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-text-muted">
-            <p>No workspaces yet. A workspace is a branch + worktree with its own agent session, started with the description as the first prompt.</p>
-            <button onClick={() => setShowCreate(true)} className="rounded-lg bg-accent px-4 py-2 font-medium text-white hover:bg-accent-hover">
-              + New workspace
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-text-muted">
+              <p className="max-w-md">No workspaces yet. A workspace is a branch + worktree with its own agent session, started with the description as the first prompt.</p>
+              <button onClick={() => setShowCreate(true)} className="rounded-lg bg-accent px-4 py-2 font-medium text-white hover:bg-accent-hover">
+                + New workspace
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* slide-out task details: fixed head and foot, description and workspaces scroll separately */}
+        <aside
+          id="task-details"
+          aria-label="Task details"
+          aria-hidden={!detailsOpen}
+          className={`absolute inset-y-0 right-0 z-10 flex w-full flex-col border-l border-border-strong bg-bg-elevated shadow-[-24px_0_48px_rgba(0,0,0,.55)] transition-[transform,visibility] duration-200 sm:w-[440px] ${
+            detailsOpen ? "visible translate-x-0" : "invisible translate-x-full"
+          }`}
+        >
+          <div className="flex flex-shrink-0 items-center gap-2 border-b border-border py-2 pl-[18px] pr-2">
+            <span className={sectionTitle}>Task details</span>
+            <div className="flex-1" />
+            <button onClick={() => setShowEdit(true)} className="h-[26px] rounded-md px-2 text-xs text-text-muted hover:bg-bg-hover hover:text-text">
+              Edit
+            </button>
+            <button onClick={deleteTask} className="h-[26px] rounded-md px-2 text-xs text-status-exited/80 hover:bg-status-exited/10 hover:text-status-exited">
+              Delete
+            </button>
+            <button
+              onClick={() => toggleDetails(false)}
+              aria-label="Close task details"
+              title="Close (Esc)"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text"
+            >
+              <CloseIcon size={15} />
             </button>
           </div>
-        )}
+
+          <div className="flex flex-shrink-0 flex-col gap-2.5 border-b border-border px-[18px] pb-3 pt-3.5">
+            <h2 className="text-[17px] font-semibold leading-snug">{task.title}</h2>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1 text-[11px] text-text-faint">
+                Status
+                <select value={task.stageId} onChange={(e) => update({ stageId: e.target.value })} className={selectCls}>
+                  {stages.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-[11px] text-text-faint">
+                Priority
+                <span className="relative flex items-center">
+                  <span className={`pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-sm ${pm.color}`} />
+                  <select value={task.priority} onChange={(e) => update({ priority: e.target.value as Priority })} className={`${selectCls} w-full pl-6`}>
+                    {PRIORITIES.map((p) => (
+                      <option key={p.value} value={p.value}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <section aria-label="Description" className="flex min-h-[120px] flex-[3_1_0] flex-col border-b border-border">
+            <div className={`flex-shrink-0 px-[18px] pb-1.5 pt-2.5 ${sectionTitle}`}>Description</div>
+            <div tabIndex={0} className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-3 outline-none">
+              {task.description ? (
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-text">{task.description}</p>
+              ) : (
+                <p className="text-sm text-text-faint">No description — use Edit to add one (it becomes the agent's first prompt).</p>
+              )}
+            </div>
+          </section>
+
+          <section aria-label="Workspaces" className="flex min-h-[120px] flex-[2_1_0] flex-col border-b border-border">
+            <div className="flex flex-shrink-0 items-center gap-1.5 pb-1.5 pl-[18px] pr-3 pt-2.5">
+              <span className={sectionTitle}>Workspaces</span>
+              <span className="text-[11px] text-text-faint">{workspaces.length}</span>
+              <div className="flex-1" />
+              <button onClick={() => setShowCreate(true)} className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-text-muted hover:bg-bg-hover hover:text-text">
+                <PlusIcon size={12} /> New
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-2">
+              {workspaces.map((w) => (
+                <button
+                  key={w.id}
+                  onClick={() => onSelectWorkspace(w.id)}
+                  className={`flex w-full items-center gap-2 rounded-md px-2 py-[7px] text-left hover:bg-bg-hover ${w.id === workspaceId ? "bg-bg-hover" : ""}`}
+                >
+                  <span className={`h-2 w-2 flex-shrink-0 rounded-full ${statusDot(w.runtimeStatus)}`} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-px">
+                    <span className="truncate text-[13px]">{w.name}</span>
+                    <span className="truncate font-mono text-[11px] text-text-faint">
+                      {w.branch} · {agentLabel(w.agentType)}
+                    </span>
+                  </span>
+                  <span className="flex-shrink-0 text-[11px] text-text-faint">{w.status === "archived" ? "archived" : STATUS_LABEL[w.runtimeStatus]}</span>
+                </button>
+              ))}
+              {workspaces.length === 0 && <p className="px-2 py-2 text-sm text-text-faint">None yet.</p>}
+            </div>
+          </section>
+
+          <div className="flex flex-shrink-0 flex-wrap gap-x-5 gap-y-1 px-[18px] py-2.5 text-xs text-text-faint">
+            {sel && (
+              <span>
+                Base <span className="font-mono text-text-muted">{sel.baseBranch}</span>
+              </span>
+            )}
+            <span>
+              Created <span className="text-text-muted">{formatDate(task.createdAt)}</span>
+            </span>
+          </div>
+        </aside>
       </div>
 
       {showEdit && (
@@ -315,6 +402,13 @@ export function TaskScreen({
     </div>
   );
 }
+
+const PanelIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M15 4v16" />
+  </svg>
+);
 
 function SegButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
