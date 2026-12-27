@@ -23,7 +23,7 @@ System SHALL cyklicznie pobierać stan issues, ich komentarzy i PR repozytorium 
 System SHALL pokazywać otwarte issues projektu poza boardem, ze stanem triage, jego uzasadnieniem i linkiem do GitHuba.
 
 #### Scenario: Nowe issue
-- **WHEN** zaufany autor tworzy issue
+- **WHEN** zaufany autor tworzy issue, które zespół ma brać
 - **THEN** issue pojawia się na liście i trafia do triage, ale nie powstaje jeszcze task
 
 #### Scenario: Ponowne odczytanie issue
@@ -54,12 +54,31 @@ System SHALL automatycznie uruchamiać agentów tylko dla issues i PR zaufanych 
 - **WHEN** issue lub PR tworzy autor spoza listy
 - **THEN** jest widoczne na liście, ale nie powstaje task i nie startuje agent, dopóki użytkownik sam tego nie zleci w KAO
 
+### Requirement: Etykieta zespołu
+System SHALL automatycznie zajmować się tylko issues i PR z etykietą zespołu, domyślnie `kao`. Użytkownik MUST móc zmienić etykietę oraz osobno dla issues i PR wybrać „wszystkie”. Praca rozpoczęta przez zespół (jego PR i issues zgłoszone przez agentów) MUST NOT wymagać etykiety. Etykieta MUST NOT zastępować listy zaufanych autorów.
+
+#### Scenario: Bez etykiety
+- **WHEN** zaufany autor tworzy issue lub PR bez wymaganej etykiety
+- **THEN** jest widoczne na liście jako pominięte i nie startuje żaden agent
+
+#### Scenario: Dodanie etykiety
+- **WHEN** użytkownik dodaje etykietę na GitHubie, także do starszego issue
+- **THEN** zespół zajmuje się nim po najbliższym odczycie
+
+#### Scenario: Przekazanie w KAO
+- **WHEN** użytkownik zleca w KAO pominięte issue lub PR
+- **THEN** system dodaje etykietę na GitHubie i uruchamia agenta
+
+#### Scenario: Zdjęcie etykiety
+- **WHEN** użytkownik zdejmuje etykietę
+- **THEN** kolejne komentarze i wersje nie uruchamiają agentów, a trwająca akcja dobiega końca
+
 ### Requirement: Śledzenie pull requestów
 System SHALL wiązać PR Developera z taskiem, z którego powstał, oraz tworzyć task dla otwartych PR zaufanych autorów bez powiązania. System MUST śledzić commity, wynik checków, konflikty, merge i zamknięcie.
 
 #### Scenario: PR użytkownika
-- **WHEN** zaufany autor otwiera PR niepowiązany z taskiem
-- **THEN** powstaje task i akcja Reviewer, a uwagi czekają na użytkownika zamiast trafić do Developera
+- **WHEN** zaufany autor otwiera PR niepowiązany z taskiem, który zespół ma brać
+- **THEN** powstaje task i akcja agenta review, a uwagi czekają na użytkownika zamiast trafić do Developera
 
 #### Scenario: Merge
 - **WHEN** PR zostaje zmergowany na GitHubie

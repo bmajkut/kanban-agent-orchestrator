@@ -52,9 +52,11 @@ issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework →
 ```
 
 1. **Create team** on the board and describe how the agents should behave (agent card → "Behaviour").
-2. In **Automation**, check the board columns, optionally configure staging, and click **Turn on**. If the repo already has open issues or PRs, choose whether the team should take them on; anything new is picked up automatically.
+2. In **Automation**, check the board columns, optionally configure staging, and click **Turn on**. If the repo already has open issues or PRs, choose whether the team should take them on.
 3. The **Team** view collects everything waiting for your decision; **Stop all** stops every agent.
 
+- The team takes on only issues and PRs with its **label** (`kao` by default). Add it on GitHub, or hand an item over in "Issues" and KAO adds it. In **Automation** you can change the label or let the team take everything. PRs opened by the team and issues reported by its agents don't need the label.
+- Triage, the Reviewer and your own PR agents can have their **own label** instead, e.g. a second reviewer only for `security`. For PRs opened by the team it is also looked up on the original issue.
 - An agent's workspace shows its **Activity**: what it says it is doing, with commands and their output folded underneath. "Take over" switches to a normal terminal.
 - An issue declined by Triage stays on GitHub with a comment. Your new comment or "Assess again" starts another assessment.
 - Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.

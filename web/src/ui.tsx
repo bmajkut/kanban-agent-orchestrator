@@ -144,7 +144,7 @@ const SIZE = {
   sm: "max-w-md",
   md: "max-w-lg",
   // Content that loads, filters or switches tabs: a fixed height, so the window never jumps.
-  lg: "h-[46rem] max-w-3xl",
+  lg: "h-[48rem] max-w-3xl",
   xl: "h-[46rem] max-w-5xl",
 };
 const openModals: symbol[] = [];

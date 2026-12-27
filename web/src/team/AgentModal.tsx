@@ -3,10 +3,18 @@ import { navigate } from "../router.ts";
 import { Btn, Field, ErrorBanner, Help, Modal, Tabs } from "../ui.tsx";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import { Activity, duration } from "./Activity.tsx";
-import { JOB_LABEL, OUTPUTS, OUTPUT_LABEL, TRIGGER_LABEL, teamApi, type Agent, type Job } from "./teamApi.ts";
+import { JOB_LABEL, OUTPUTS, OUTPUT_LABEL, TRIGGER_LABEL, teamApi, type Agent, type Automation, type Job } from "./teamApi.ts";
 
-type Draft = Pick<Agent, "name" | "instruction" | "enabled" | "timeoutMin" | "permissions" | "blocking"> & { model: string; trigger: string; output: string; schedule: string };
+type Draft = Pick<Agent, "name" | "instruction" | "enabled" | "timeoutMin" | "permissions" | "blocking"> & { model: string; trigger: string; output: string; schedule: string; label: string };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+const PR_LABEL = "Empty = the same PRs as the rest of the team.\n\nWith its own label the agent reviews only PRs that have this label, on the PR itself or on the issue it came from. This way several reviewers can split the work.";
+const LABEL_TIP: Record<string, string> = {
+  triage: "Empty = the team's setting.\n\nWith its own label Triage assesses only issues that have this label instead of the team's one.",
+  reviewer: "Empty = the team's setting.\n\nWith its own label the Reviewer takes only those of your PRs that have this label instead of the team's one. PRs opened by the team are always reviewed.",
+  pr_version: PR_LABEL,
+  merged: "Empty = runs after every merge of a PR the team was working on.\n\nWith its own label it runs only when the PR, or the issue it came from, has this label.",
+};
 
 const toDraft = (a: Agent | null): Draft => ({
   name: a?.name ?? "",
@@ -18,6 +26,7 @@ const toDraft = (a: Agent | null): Draft => ({
   blocking: a?.blocking ?? false,
   trigger: a?.trigger ?? "pr_version",
   output: a?.output ?? "report",
+  label: a?.label ?? "",
   schedule: a?.schedule ?? "weekly 1 09:00",
 });
 
@@ -32,6 +41,7 @@ export function AgentModal({ projectId, agent, prAgents, onClose, onSaved }: { p
   const [ask, setAsk] = useState<"leave" | "reset" | "delete" | null>(null);
   const [hint, setHint] = useState("");
   const [started, setStarted] = useState(false);
+  const [team, setTeam] = useState<Automation | null>(null);
   const custom = !agent || agent.kind === "custom";
   const dirty = JSON.stringify(d) !== saved;
   const set = (v: Partial<Draft>) => setD((x) => ({ ...x, ...v }));
@@ -39,6 +49,13 @@ export function AgentModal({ projectId, agent, prAgents, onClose, onSaved }: { p
   useEffect(() => {
     if (agent) teamApi.rules(agent.id).then(setRules).catch(() => {});
   }, [agent?.id]);
+
+  useEffect(() => {
+    teamApi.automation(projectId).then(setTeam).catch(() => {});
+  }, [projectId]);
+  // Only agents that pick issues or PRs have a label.
+  const picks = custom ? d.trigger : agent!.role;
+  const teamLabel = !team ? "" : picks === "merged" ? "every change of the team" : (picks === "triage" ? team.labelIssues : team.labelPrs) ? `${team.label} (team label)` : picks === "triage" ? "all issues" : "all PRs";
 
   const close = () => (dirty ? setAsk("leave") : onClose());
   const run = async (fn: () => Promise<unknown>) => {
@@ -144,6 +161,11 @@ export function AgentModal({ projectId, agent, prAgents, onClose, onSaved }: { p
                   </Field>
                 </>
               )}
+              {LABEL_TIP[picks] && (
+                <Field label="Own label" tip={LABEL_TIP[picks]}>
+                  <input value={d.label} maxLength={50} onChange={(e) => set({ label: e.target.value })} className="input !py-1.5" placeholder={teamLabel} />
+                </Field>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Model" tip={"Which Claude model the agent uses, e.g. sonnet, opus or haiku.\n\nEmpty = the default model of Claude Code on this server."}>
                   <input value={d.model} onChange={(e) => set({ model: e.target.value })} className="input !py-1.5" placeholder="default" />
@@ -153,7 +175,7 @@ export function AgentModal({ projectId, agent, prAgents, onClose, onSaved }: { p
                 </Field>
               </div>
               {custom && d.trigger === "pr_version" && (
-                <p className="mb-3 text-xs text-text-faint">Each new PR version will start {prAgents + (agent?.trigger === "pr_version" && agent.enabled ? 0 : 1)} agents, Reviewer included. All of them use your Claude limit.</p>
+                <p className="mb-3 text-xs text-text-faint">Each new PR version starts up to {prAgents + (agent?.trigger === "pr_version" && agent.enabled ? 0 : 1)} agents, Reviewer included. All of them use your Claude limit.</p>
               )}
               {agent && custom && ["manual", "schedule", "merged"].includes(agent.trigger ?? "") && (
                 <div className="mb-1 rounded-lg border border-border p-2.5">

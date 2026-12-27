@@ -57,6 +57,7 @@
 - [ ] 7.6 Dodać globalny widok „czeka na mnie” z akcjami wznów, zakończ, odeślij oraz globalny „stop”; weryfikacja: decyzja wznawia właściwy krok
 - [x] 7.7 Dodać cykliczne odświeżanie boardu; weryfikacja: task z monitora pojawia się bez przeładowania strony i nie przerywa edycji ani przeciągania
 - [x] 7.8 Dodać kreator własnego agenta z podpowiedzią dozwolonych wyników i liczbą agentów na wersję PR, przycisk „Uruchom” i usuwanie; weryfikacja: w przeglądarce utworzyć agenta Security blokującego PR i agenta tygodniowego
+- [x] 7.9 Dodać etykietę zespołu i własne etykiety agentów oraz przekazywanie pominiętych issues i PR; weryfikacja: testy `labels.test.ts` i okna w przeglądarce
 
 ## 8. Weryfikacja całości i wdrożenie
 

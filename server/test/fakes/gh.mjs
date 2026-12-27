@@ -17,7 +17,12 @@ const pr = (p) => ({ ...p, headRefOid: p.state === "OPEN" ? sha(p.headRefName) ?
 const now = () => new Date().toISOString();
 const [k, v] = a;
 if (k === "repo") out({ nameWithOwner: "me/app", viewerPermission: s.permission ?? "ADMIN" });
-else if (k === "api") out("me\n");
+else if (k === "label") { s.labels ??= []; if (s.labels.includes(a[2])) { process.stderr.write(`label with name "${a[2]}" already exists`); process.exit(1); } s.labels.push(a[2]); save(); }
+else if (k === "api" && /\/labels$/.test(opt("POST") ?? "")) {
+  const n = Number(opt("POST").match(/issues\/(\d+)\/labels$/)[1]);
+  ([...s.issues, ...s.prs].find((x) => x.number === n).labels ??= []).push({ name: opt("-f").replace("labels[]=", "") });
+  save();
+} else if (k === "api") out("me\n");
 else if (v === "list") {
   let l = k === "issue" ? s.issues : s.prs.map(pr);
   if (opt("--state") === "open") l = l.filter((x) => x.state === "OPEN");

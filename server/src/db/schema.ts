@@ -89,6 +89,7 @@ export const agents = sqliteTable("agents", {
   output: text("output"), // report | pr_comment | issues | pull_request (tylko custom)
   permissions: text("permissions").notNull(), // read | full
   blocking: integer("blocking", { mode: "boolean" }).notNull().default(false),
+  label: text("label"), // null = the team's label
   scheduleCursor: integer("schedule_cursor"), // ms — ostatni obsłużony termin
   createdAt: integer("created_at").notNull(),
   deletedAt: integer("deleted_at"),
@@ -158,6 +159,7 @@ export const githubIssues = sqliteTable("github_issues", {
   state: text("state").notNull(), // open | closed
   trusted: integer("trusted", { mode: "boolean" }).notNull(),
   comments: text("comments", { mode: "json" }).$type<IssueComment[]>().notNull(),
+  labels: text("labels", { mode: "json" }).$type<string[]>(),
   lastUserCommentId: text("last_user_comment_id"),
   triageStatus: text("triage_status").notNull().default("none"),
   triageReason: text("triage_reason"),
@@ -173,6 +175,9 @@ export const projectAutomation = sqliteTable("project_automation", {
   repo: text("repo"),
   login: text("login"),
   trustedAuthors: text("trusted_authors").notNull().default(""),
+  label: text("label").notNull().default("kao"),
+  labelIssues: integer("label_issues", { mode: "boolean" }).notNull().default(true), // only issues with the label
+  labelPrs: integer("label_prs", { mode: "boolean" }).notNull().default(true),
   stageTodo: text("stage_todo"),
   stageProgress: text("stage_progress"),
   stageReview: text("stage_review"),
@@ -185,7 +190,7 @@ export const projectAutomation = sqliteTable("project_automation", {
   maxRounds: integer("max_rounds").notNull().default(3),
   maxOpenPrs: integer("max_open_prs").notNull().default(3),
   maxIssuesPerRun: integer("max_issues_per_run").notNull().default(5),
-  untrustedPrs: text("untrusted_prs", { mode: "json" }).$type<{ number: number; title: string; author: string; url: string }[]>(),
+  untrustedPrs: text("untrusted_prs", { mode: "json" }).$type<{ number: number; title: string; author: string; url: string; reason?: "author" | "label" | "skipped" }[]>(),
   lastSyncAt: integer("last_sync_at"),
   lastError: text("last_error"),
 });

@@ -16,6 +16,7 @@ export interface Agent {
   output: string | null;
   permissions: "read" | "full";
   blocking: boolean;
+  label: string | null;
   blocked: string | null;
   queued: number;
   current: { id: string; kind: string; status: string; workspaceId: string | null; taskId: string | null; startedAt: number } | null;
@@ -55,6 +56,9 @@ export interface Automation {
   repo: string | null;
   login: string | null;
   trustedAuthors: string;
+  label: string;
+  labelIssues: boolean;
+  labelPrs: boolean;
   stageTodo: string | null;
   stageProgress: string | null;
   stageReview: string | null;
@@ -78,6 +82,7 @@ export interface Issue {
   url: string;
   state: "open" | "closed";
   trusted: boolean;
+  picked: boolean;
   triageStatus: string;
   triageReason: string | null;
   taskId: string | null;
@@ -88,6 +93,7 @@ export interface ForeignPr {
   title: string;
   author: string;
   url: string;
+  reason?: "author" | "label" | "skipped";
 }
 export interface Waiting {
   id: string;

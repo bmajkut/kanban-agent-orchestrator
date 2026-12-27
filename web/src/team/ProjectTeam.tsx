@@ -22,7 +22,7 @@ const STAGES: [StageKey, string, string][] = [
   ["stageReview", "In review", "Column for PRs in review or waiting for your merge, and for changes being tested on staging."],
   ["stageDone", "Done", "Column for finished tasks."],
 ];
-const EDITABLE = [...LIMITS, ...RELEASE, ...STAGES].map((x) => x[0]).concat(["stagingDeployCommand", "stagingUrl", "healthcheckUrl", "trustedAuthors"] as any) as (keyof Automation)[];
+const EDITABLE = [...LIMITS, ...RELEASE, ...STAGES].map((x) => x[0]).concat(["stagingDeployCommand", "stagingUrl", "healthcheckUrl", "trustedAuthors", "label", "labelIssues", "labelPrs"] as any) as (keyof Automation)[];
 
 const Section = ({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) => (
   <section className="mt-4">
@@ -50,9 +50,11 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
   const off = server?.enabled === false;
   useEffect(() => {
     if (off) teamApi.existing(projectId).then(setExisting).catch((e) => setError(e.message));
-  }, [projectId, off]);
+  }, [projectId, off, server?.label, server?.labelIssues, server?.labelPrs]);
   const a = server && { ...server, ...edits };
   const dirty = !!server && EDITABLE.some((k) => k in edits && edits[k] !== server[k]);
+  // The counts of open issues and PRs depend on the saved label.
+  const labelDirty = !!a && !!server && (["label", "labelIssues", "labelPrs"] as const).some((k) => a[k] !== server[k]);
   const set = (v: Partial<Automation>) => {
     setNote(null);
     setEdits((x) => ({ ...x, ...v }));
@@ -131,17 +133,17 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
                     </Tooltip>
                   </>
                 ) : (
-                  <Tooltip text="Saves the settings and starts the team: from now on agents react to new issues, comments and PRs.">
-                    <Btn kind="primary" disabled={busy || !existing} onClick={() => act(async () => { await save(); await teamApi.enable(projectId, take); }, "Turned on")}>Turn on</Btn>
+                  <Tooltip text={labelDirty ? "Save the changed label first." : "Saves the settings and starts the team: from now on agents react to the issues, comments and PRs described below."}>
+                    <Btn kind="primary" disabled={busy || !existing || labelDirty} onClick={() => act(async () => { await save(); await teamApi.enable(projectId, take); }, "Turned on")}>Turn on</Btn>
                   </Tooltip>
                 )}
               </div>
               {a.lastError && <p className="mt-1.5 text-xs text-status-exited">{a.lastError}</p>}
-              {off && existing && existing.issues + existing.prs > 0 && (
+              {off && !labelDirty && existing && existing.issues + existing.prs > 0 && (
                 <div className="mt-2 border-t border-border pt-2 text-sm">
                   <p className="mb-1 flex items-center gap-1.5 text-xs text-text-muted">
                     Already open on GitHub — include them?
-                    <Help text={'Unchecked ones are left alone. You can send them to the agents later, one by one, from "Issues".\n\nEverything created after turning on is picked up automatically.'} />
+                    <Help text={'Unchecked ones are left alone. You can send them to the agents later, one by one, from "Issues".\n\nWhat you add later is picked up automatically, following the rules below.'} />
                   </p>
                   <div className="flex flex-wrap gap-x-5">
                     {existing.issues > 0 && (
@@ -161,9 +163,31 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
               )}
             </div>
 
-            <Section title="Limits">
-              {LIMITS.map(number)}
+            <Section title="What the team takes on">
+              <div className="grid grid-cols-1 gap-x-3 pt-1 sm:grid-cols-3">
+                <Field label="Team label" className="mb-2" tip={"Add this label to an issue or PR on GitHub and the team takes it on. KAO creates the label in the repository.\n\nThe Reviewer, Triage and your own agents can have a different one, set on the agent's card."}>
+                  <input value={a.label} maxLength={50} onChange={(e) => set({ label: e.target.value })} className="input !py-1.5" placeholder="kao" />
+                </Field>
+                {([["labelIssues", "Issues", "Which GitHub issues Triage assesses.\n\nIssues reported by the team's own agents never need the label."], ["labelPrs", "Pull requests", "Which of your PRs are reviewed.\n\nPRs opened by the team are always reviewed, with or without the label. Drafts of yours are left alone."]] as const).map(([k, label, tip]) => (
+                  <Field key={k} label={label} tip={tip} className="mb-2">
+                    <select value={a[k] ? "label" : "all"} onChange={(e) => set({ [k]: e.target.value === "label" })} className="input !py-1.5">
+                      <option value="label">only with the label</option>
+                      <option value="all">all</option>
+                    </select>
+                  </Field>
+                ))}
+              </div>
               {text("trustedAuthors", "Trusted GitHub users", `Agents only react to issues, comments and PRs of these people. Separate logins with commas.\n\nYour account${a.login ? ` (${a.login})` : ""} is always trusted. Agents can run anything on this server, so add only people you would give access to it.`, "login1, login2")}
+            </Section>
+
+            <Section title="Limits">
+              <div className="grid grid-cols-1 gap-x-3 pt-1 sm:grid-cols-3">
+                {LIMITS.map(([k, label, , tip, max]) => (
+                  <Field key={k} label={label} tip={tip} className="mb-2">
+                    <input type="number" min={1} max={max} value={a[k] || ""} onChange={(e) => set({ [k]: Number(e.target.value) })} className="input !py-1.5" />
+                  </Field>
+                ))}
+              </div>
             </Section>
 
             <Section title="Staging" note={staging ? undefined : "optional — without it Release and Tester don't work, and issues are closed right after your merge"}>
@@ -194,7 +218,7 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
 }
 
 const TRIAGE: Record<string, [string, string, string]> = {
-  none: ["not assessed", "text-text-faint", "Created before automation was turned on, or by someone outside the trusted users. Send it to Triage yourself."],
+  none: ["not assessed", "text-text-faint", "The team left it alone: it has no label, was created before automation was turned on, or comes from someone outside the trusted users. You can hand it over here."],
   queued: ["being assessed", "text-accent", "Triage is reading this issue or will start soon."],
   accepted: ["accepted", "text-status-running", "Triage accepted it and created a task on the board."],
   declined: ["put aside", "text-status-waiting", "Not planned for now. The reason is in a comment on GitHub. Your new comment there starts another assessment."],
@@ -229,7 +253,7 @@ export function IssuesModal({ projectId, enabled, onClose, onChanged }: { projec
       setBusy(false);
     }
   };
-  const fresh = data?.issues.filter((i) => i.state === "open" && i.trusted && i.triageStatus === "none").length ?? 0;
+  const fresh = data?.issues.filter((i) => i.state === "open" && i.trusted && i.picked && i.triageStatus === "none").length ?? 0;
   return (
     <Modal size="lg" title="GitHub issues" onClose={onClose}>
       {error && <ErrorBanner>{error}</ErrorBanner>}
@@ -249,6 +273,7 @@ export function IssuesModal({ projectId, enabled, onClose, onChanged }: { projec
               <span className="text-text-faint">#{i.number}</span>
               <span className="min-w-0 flex-1 truncate">{i.title}</span>
               {!i.trusted && <span className="rounded bg-status-exited/15 px-1.5 text-xs text-status-exited">untrusted author</span>}
+              {i.trusted && !i.picked && i.state === "open" && !i.taskActive && <Tooltip text="The team ignores this issue until it gets the label. Assess and Implement add it for you."><span className="rounded bg-bg-hover px-1.5 text-xs text-text-muted">no label</span></Tooltip>}
               <Tooltip text={TRIAGE[i.triageStatus]?.[2] ?? i.triageStatus}><span className={`text-xs ${TRIAGE[i.triageStatus]?.[1]}`}>{TRIAGE[i.triageStatus]?.[0] ?? i.triageStatus}</span></Tooltip>
             </button>
             {open === i.id && (
@@ -272,11 +297,12 @@ export function IssuesModal({ projectId, enabled, onClose, onChanged }: { projec
       </div>
       {!!data?.foreignPrs.length && (
         <>
-          <h3 className="mb-1.5 mt-4 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-text-muted">PRs left out of review <Help text="PRs you skipped when turning automation on, removed from the board, or opened by someone outside the trusted users. The Reviewer won't touch them until you ask." /></h3>
+          <h3 className="mb-1.5 mt-4 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-text-muted">PRs left out of review <Help text={"PRs the team doesn't touch until you ask:\nno label – add it on GitHub or click Request review\nskipped – left out when turning automation on, or removed from the board\nuntrusted author – someone outside the trusted users"} /></h3>
           {data.foreignPrs.map((p) => (
             <div key={p.number} className="mb-1.5 flex items-center gap-2 rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm">
               <a href={p.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate hover:underline">#{p.number} {p.title} <span className="text-text-faint">({p.author})</span></a>
-              <Btn disabled={busy || !enabled} onClick={() => act(() => teamApi.reviewPr(projectId, p.number))}>Request review</Btn>
+              {p.reason && <span className="text-xs text-text-faint">{{ author: "untrusted author", label: "no label", skipped: "skipped" }[p.reason]}</span>}
+              <Tooltip text="Sends this PR to review and adds the label on GitHub if it is needed."><Btn disabled={busy || !enabled} onClick={() => act(() => teamApi.reviewPr(projectId, p.number))}>Request review</Btn></Tooltip>
             </div>
           ))}
         </>
