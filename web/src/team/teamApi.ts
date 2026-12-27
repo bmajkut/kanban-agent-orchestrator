@@ -157,6 +157,18 @@ export const STATE_LABEL: Record<string, string> = {
   testing: "testing",
   closed: "finished",
 };
+export const STATE_TIP: Record<string, string> = {
+  ready: "Accepted. The Developer starts when there is room.",
+  developing: "The Developer is writing the change.",
+  reviewing: "Waiting for GitHub checks, then for the Reviewer.",
+  changes_requested: "The Developer is fixing review findings, failed checks or a conflict.",
+  awaiting_merge: "The PR passed review. Merging it on GitHub is your decision.",
+  awaiting_human: "The agents stopped here and need your answer or decision.",
+  merged: "Merged. Waiting for the next staging deploy.",
+  releasing: "The version is being deployed to staging.",
+  testing: "The Tester is checking the change on staging.",
+  closed: "Nothing more to do here.",
+};
 export const JOB_LABEL: Record<string, string> = { queued: "queued", running: "working", publishing: "publishing", succeeded: "done", failed: "failed", cancelled: "cancelled" };
 export const TRIGGER_LABEL: Record<string, string> = {
   pr_version: "new PR version",

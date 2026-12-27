@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { navigate } from "../router.ts";
 import type { Stage } from "../types.ts";
+import { Tooltip } from "../ui.tsx";
 import { AgentModal } from "./AgentModal.tsx";
 import { AutomationModal, IssuesModal } from "./ProjectTeam.tsx";
 import { TRIGGER_LABEL, teamApi, type Agent, type Automation } from "./teamApi.ts";
@@ -26,7 +27,7 @@ export function TeamColumn({ projectId, agents, auto, stages, reload, onBoardCha
         {agents.length > 0 && (
           <div className="flex items-center gap-0.5 text-xs text-text-muted">
             <button onClick={() => setPanel("issues")} className="rounded-md px-2 py-1 hover:bg-bg-hover hover:text-text">Issues</button>
-            <button onClick={() => setPanel("automation")} title={auto?.lastError ?? undefined} className="flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-bg-hover hover:text-text">
+            <button onClick={() => setPanel("automation")} className="flex items-center gap-1.5 rounded-md px-2 py-1 hover:bg-bg-hover hover:text-text">
               <span className={`h-1.5 w-1.5 rounded-full ${enabled && auto?.lastError ? "bg-status-exited" : enabled ? "bg-status-running" : "bg-status-idle"}`} />
               Automation {enabled ? "on" : "off"}
             </button>
@@ -62,7 +63,7 @@ export function TeamColumn({ projectId, agents, auto, stages, reload, onBoardCha
                 <div className="flex items-center gap-2">
                   <span className={`h-2 w-2 flex-shrink-0 rounded-full ${a.current ? "animate-pulse bg-status-running" : "bg-status-idle"}`} />
                   <span className="truncate text-sm font-medium">{a.name}</span>
-                  {a.blocking && <span className="ml-auto rounded bg-bg px-1.5 text-[11px] text-text-faint">blocks PR</span>}
+                  {a.blocking && <Tooltip className="ml-auto" text="A PR is not ready for merge until this agent approves it."><span className="rounded bg-bg px-1.5 text-[11px] text-text-faint">must approve</span></Tooltip>}
                 </div>
                 <div className="mt-1 text-xs text-text-faint">{a.kind === "core" ? CORE_WHEN[a.role] : TRIGGER_LABEL[a.trigger!]}</div>
                 <div className="mt-1.5 flex items-center gap-2 text-xs text-text-muted">

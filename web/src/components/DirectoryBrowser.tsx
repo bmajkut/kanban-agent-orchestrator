@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api.ts";
+import { Modal, ModalActions } from "../ui.tsx";
 import type { BrowseResult } from "../types.ts";
 
 // Folder-tree picker for the "repo path" field. Browses real directories on the host
@@ -37,9 +38,12 @@ export function DirectoryBrowser({
   }, []);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onClose}>
-      <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-2xl border border-border bg-bg-elevated p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-3 text-base font-semibold tracking-tight">Choose a folder</h2>
+    <Modal
+      size="lg"
+      title="Choose a folder"
+      onClose={onClose}
+      footer={<ModalActions onClose={onClose} onSubmit={() => result && onSelect(result.path)} disabled={!result} label="Select this folder" />}
+    >
 
         <form
           className="mb-3 flex gap-2"
@@ -121,20 +125,7 @@ export function DirectoryBrowser({
           </button>
         </form>
 
-        <div className="mt-4 flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-            Cancel
-          </button>
-          <button
-            onClick={() => result && onSelect(result.path)}
-            disabled={!result}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-          >
-            Select this folder
-          </button>
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }
 

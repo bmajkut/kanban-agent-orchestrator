@@ -4,7 +4,7 @@ import type { Project } from "../types.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { DirectoryBrowser } from "./DirectoryBrowser.tsx";
 import { useAgentTypes } from "../useAgentTypes.ts";
-import { ErrorBanner, Field, Modal, ModalActions } from "../ui.tsx";
+import { Btn, ErrorBanner, Field, Modal, ModalActions } from "../ui.tsx";
 
 export function ProjectSettingsModal({
   project,
@@ -48,18 +48,27 @@ export function ProjectSettingsModal({
 
   return (
     <>
-    <Modal onClose={onClose} title="Project settings">
+    <Modal
+      onClose={onClose}
+      title="Project settings"
+      footer={
+        <>
+          <Btn kind="danger" onClick={() => setConfirmDelete(true)} disabled={busy}>Delete project</Btn>
+          <ModalActions onClose={onClose} onSubmit={save} disabled={busy || !name.trim()} label="Save" />
+        </>
+      }
+    >
       {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Field label="Name" hint="Just a label — shown in the top bar and on the board.">
+      <Field label="Name" tip="Just a label — shown in the top bar and on the board.">
         <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
       </Field>
-      <Field label="Repo directory" hint="Fixed at creation time — create a new project to point at a different repo.">
+      <Field label="Repo directory" tip="Fixed at creation time — create a new project to point at a different repo.">
         <input value={project.repoPath} disabled className="input cursor-not-allowed font-mono opacity-60" />
       </Field>
-      <Field label="Base branch" hint="Default branch new workspaces in this project branch off from.">
+      <Field label="Base branch" tip="Default branch new workspaces in this project branch off from.">
         <input value={defaultBranch} onChange={(e) => setDefaultBranch(e.target.value)} className="input font-mono" />
       </Field>
-      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too.">
+      <Field label="Default agent" tip="Starting choice for new workspaces in this project — changeable per workspace too.">
         <select value={defaultAgentType} onChange={(e) => setDefaultAgentType(e.target.value)} className="input">
           {(agentTypes.length ? agentTypes : [{ id: defaultAgentType, label: defaultAgentType, supportsResume: false }]).map((a) => (
             <option key={a.id} value={a.id}>
@@ -68,27 +77,6 @@ export function ProjectSettingsModal({
           ))}
         </select>
       </Field>
-      <div className="mt-2 flex items-center justify-between">
-        <button
-          onClick={() => setConfirmDelete(true)}
-          disabled={busy}
-          className="rounded-lg border border-status-exited/40 px-3 py-2 text-sm text-status-exited transition-colors hover:bg-status-exited/10 disabled:opacity-50"
-        >
-          Delete project
-        </button>
-        <div className="flex gap-2">
-          <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-            Cancel
-          </button>
-          <button
-            onClick={save}
-            disabled={busy || !name.trim()}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent-hover disabled:opacity-50"
-          >
-            Save
-          </button>
-        </div>
-      </div>
     </Modal>
     {confirmDelete && (
       <ConfirmDialog
@@ -163,14 +151,25 @@ export function NewProjectModal({
 
   return (
     <>
-    <Modal onClose={onClose} title={clone ? "Clone from git URL" : "New project"}>
+    <Modal
+      onClose={onClose}
+      title={clone ? "Clone from git URL" : "New project"}
+      footer={
+        <ModalActions
+          onClose={onClose}
+          onSubmit={submit}
+          disabled={busy || !name.trim() || (!isRepoUrl(repoPath) && !defaultBranch.trim())}
+          label={busy ? busyLabel : "Create"}
+        />
+      }
+    >
       {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Field label="Name" hint="Just a label — shown in the top bar and on the board." required>
+      <Field label="Name" tip="Just a label — shown in the top bar and on the board." required>
         <input value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="My project" />
       </Field>
       <Field
         label="Repo path or URL"
-        hint="Local path to an existing repo, a git URL to clone (https:// or git@…), or leave empty to create a new repo automatically."
+        tip="Local path to an existing repo, a git URL to clone (https:// or git@…), or leave empty to create a new repo automatically."
       >
         <div className="mt-1 flex gap-2">
           <input
@@ -191,7 +190,7 @@ export function NewProjectModal({
       </Field>
       <Field
         label="Base branch"
-        hint={isRepoUrl(repoPath) ? "Ignored when cloning — the repo's own default branch is used instead." : "Branch new workspaces will branch off from by default."}
+        tip={isRepoUrl(repoPath) ? "Ignored when cloning — the repo's own default branch is used instead." : "Branch new workspaces will branch off from by default."}
         required={!isRepoUrl(repoPath)}
       >
         <input
@@ -201,7 +200,7 @@ export function NewProjectModal({
           className="input font-mono disabled:cursor-not-allowed disabled:opacity-50"
         />
       </Field>
-      <Field label="Default agent" hint="Starting choice for new workspaces in this project — changeable per workspace too." required>
+      <Field label="Default agent" tip="Starting choice for new workspaces in this project — changeable per workspace too." required>
         <select value={defaultAgentType} onChange={(e) => setDefaultAgentType(e.target.value)} className="input">
           {(agentTypes.length ? agentTypes : [{ id: "claude", label: "Claude Code", supportsResume: true }]).map((a) => (
             <option key={a.id} value={a.id}>
@@ -210,12 +209,6 @@ export function NewProjectModal({
           ))}
         </select>
       </Field>
-      <ModalActions
-        onClose={onClose}
-        onSubmit={submit}
-        disabled={busy || !name.trim() || (!isRepoUrl(repoPath) && !defaultBranch.trim())}
-        label={busy ? busyLabel : "Create"}
-      />
     </Modal>
     {showBrowser && (
       <DirectoryBrowser

@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import { navigate } from "../router.ts";
 import type { Task } from "../types.ts";
-import { Btn, ErrorBanner } from "../ui.tsx";
-import { STATE_LABEL, isWaiting, teamApi, type Overview, type Waiting } from "./teamApi.ts";
+import { Btn, ErrorBanner, Help, Tooltip } from "../ui.tsx";
+import { STATE_LABEL, STATE_TIP, isWaiting, teamApi, type Overview, type Waiting } from "./teamApi.ts";
 
 type T = Pick<Waiting, "id" | "autoState" | "autoKind" | "phase" | "prNumber" | "ownerAgentId">;
 
@@ -42,9 +42,9 @@ export function DecisionBar({ t, onDone }: { t: T; onDone: () => void }) {
             {label}
           </Btn>
         )}
-        <Btn disabled={busy} onClick={() => act("finish")} title="Finishes the task in KAO. Changes nothing on GitHub.">
-          Finish
-        </Btn>
+        <Tooltip text="Ends the agents' work on this task in KAO. Changes nothing on GitHub: the PR and issue stay as they are.">
+          <Btn disabled={busy} onClick={() => act("finish")}>Finish</Btn>
+        </Tooltip>
       </div>
     </div>
   );
@@ -63,7 +63,9 @@ export function GithubLinks({ t }: { t: { issueUrl?: string | null; issueNumber?
 
 export function StateBadge({ state }: { state: string }) {
   return (
-    <span className={`rounded-md px-1.5 py-0.5 text-xs ${isWaiting(state) ? "bg-status-waiting/20 text-status-waiting" : "bg-bg text-text-muted"}`}>{STATE_LABEL[state] ?? state}</span>
+    <Tooltip text={STATE_TIP[state] ?? state}>
+      <span className={`rounded-md px-1.5 py-0.5 text-xs ${isWaiting(state) ? "bg-status-waiting/20 text-status-waiting" : "bg-bg text-text-muted"}`}>{STATE_LABEL[state] ?? state}</span>
+    </Tooltip>
   );
 }
 
@@ -109,12 +111,13 @@ export function TeamView({ o, reload }: { o: Overview | null; reload: () => void
           <span className={`h-2 w-2 rounded-full ${o.paused ? "bg-status-exited" : o.running ? "bg-status-running" : "bg-status-idle"}`} />
           <span className="min-w-0 flex-1">Agents: {status}</span>
           <label className="flex items-center gap-2 text-xs text-text-muted">
-            At the same time
+            Agents at once
+            <Help text="How many agents may work at the same time, across all projects. More = faster, but your Claude limit runs out sooner." />
             <select value={o.maxConcurrency} onChange={(e) => teamApi.settings(Number(e.target.value)).then(reload)} className="h-7 rounded-md border border-border bg-bg-panel px-1.5 text-xs text-text">
               {[1, 2, 3, 4, 5, 6, 8, 10].map((n) => <option key={n}>{n}</option>)}
             </select>
           </label>
-          <Btn kind={o.paused ? "primary" : "danger"} onClick={() => (o.paused ? teamApi.resume() : teamApi.stop()).then(reload)}>{o.paused ? "Resume all" : "Stop all"}</Btn>
+          <Tooltip text={o.paused ? "Agents continue from where they stopped." : "Interrupts all agents in all projects. Nothing is lost: they continue after you resume."}><Btn kind={o.paused ? "primary" : "danger"} onClick={() => (o.paused ? teamApi.resume() : teamApi.stop()).then(reload)}>{o.paused ? "Resume all" : "Stop all"}</Btn></Tooltip>
         </div>
         <h1 className="pb-1 text-base font-semibold tracking-tight">Waiting for me</h1>
         {items.length === 0 && <p className="py-10 text-center text-text-muted">Nothing needs your decision.</p>}
