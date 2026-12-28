@@ -155,7 +155,7 @@ addColumns("tasks", {
 addColumns("workspaces", { agent_id: "TEXT", agent_action: "TEXT", taken_over: "INTEGER NOT NULL DEFAULT 0", branch_sha: "TEXT" });
 addColumns("agents", { label: "TEXT" });
 addColumns("github_issues", { labels: "TEXT" });
-addColumns("project_automation", { label: "TEXT NOT NULL DEFAULT 'kao'", label_issues: "INTEGER NOT NULL DEFAULT 1", label_prs: "INTEGER NOT NULL DEFAULT 1" });
+addColumns("project_automation", { label: "TEXT NOT NULL DEFAULT 'kao'", label_issues: "INTEGER NOT NULL DEFAULT 1", label_prs: "INTEGER NOT NULL DEFAULT 1", auto_merge: "TEXT NOT NULL DEFAULT ''", merge_hold: "TEXT NOT NULL DEFAULT '.github/, .claude/, deployment/, migrations/, CLAUDE.md, Dockerfile*, .env*'" });
 
 export const db = drizzle(sqlite, { schema });
 export { schema };

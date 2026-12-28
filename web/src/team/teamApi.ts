@@ -60,6 +60,8 @@ export interface Automation {
   label: string;
   labelIssues: boolean;
   labelPrs: boolean;
+  autoMerge: "" | "squash" | "merge" | "rebase";
+  mergeHold: string;
   stageTodo: string | null;
   stageProgress: string | null;
   stageReview: string | null;
@@ -170,7 +172,7 @@ export const STATE_TIP: Record<string, string> = {
   developing: "The Developer is writing the change.",
   reviewing: "Waiting for GitHub checks, then for the Reviewer.",
   changes_requested: "The Developer is fixing review findings, failed checks or a conflict.",
-  awaiting_merge: "The PR passed review. Merging it on GitHub is your decision.",
+  awaiting_merge: "The PR passed review and waits to be merged on GitHub. The reason is on the task.",
   awaiting_human: "The agents stopped here and need your answer or decision.",
   merged: "Merged. Waiting for the next staging deploy.",
   releasing: "The version is being deployed to staging.",

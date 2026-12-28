@@ -9,6 +9,7 @@ import { CORE, contractFor, validateCustom, type CoreRole } from "../team/roles.
 import { ACTIVE, cancelJobs, enqueue, interruptRunning } from "../team/queue.ts";
 import { ask, blockedReason, decide, isActiveInstance, takeOver, tick } from "../team/dispatcher.ts";
 import { createLabels, issueLabel, parseLabel, prLabel, wantsIssue, wantsPr } from "../team/labels.ts";
+import { MERGE_METHODS } from "../team/merge.ts";
 import { ignoredPr, leaveIssues, syncProject } from "../team/monitor.ts";
 import * as cycle from "../team/cycle.ts";
 import { activity, getStep, workspaceActivity } from "../team/steps.ts";
@@ -99,6 +100,11 @@ teamApi.patch("/projects/:id/automation", h((c, b) => {
   }
   if (b.stagingDeployCommand !== undefined) set.stagingDeployCommand = String(b.stagingDeployCommand).trim();
   if (b.trustedAuthors !== undefined) set.trustedAuthors = String(b.trustedAuthors).trim();
+  if (b.autoMerge !== undefined) {
+    if (b.autoMerge !== "" && !MERGE_METHODS.includes(b.autoMerge)) throw new Bad("unknown way of merging");
+    set.autoMerge = b.autoMerge;
+  }
+  if (b.mergeHold !== undefined) set.mergeHold = String(b.mergeHold).trim();
   if (b.label !== undefined && !(set.label = parseLabel(b.label))) throw new Bad("enter the team's label");
   for (const k of ["labelIssues", "labelPrs"] as const) if (b[k] !== undefined) set[k] = !!b[k];
   if (Object.keys(set).length) db.update(projectAutomation).set(set).where(eq(projectAutomation.projectId, cur.projectId)).run();

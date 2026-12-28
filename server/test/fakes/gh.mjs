@@ -42,5 +42,14 @@ else if (v === "list") {
   if (v === "view") out(k === "pr" ? pr(x) : x);
   else if (v === "comment") { x.comments.push({ id: `C${s.next++}`, author: { login: "me" }, body: stdin(), createdAt: now() }); save(); }
   else if (v === "close") { x.state = "CLOSED"; x.reason = opt("--reason"); save(); }
+  else if (v === "merge") {
+    const git = (...x) => execFileSync("git", ["-C", `${dir}/origin.git`, "-c", "user.name=t", "-c", "user.email=t@t", ...x], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const head = sha(x.headRefName);
+    if (s.mergeFail) { process.stderr.write(s.mergeFail); process.exit(1); }
+    if (opt("--match-head-commit") !== head) { process.stderr.write("Head branch was modified. Review and try the merge again."); process.exit(1); }
+    git("update-ref", "refs/heads/main", git("commit-tree", git("merge-tree", "--write-tree", "main", head), "-p", "main", "-m", x.title));
+    Object.assign(x, { state: "MERGED", headRefOid: head, how: a.find((y) => /^--(squash|merge|rebase)$/.test(y)) });
+    save();
+  }
   else if (v === "ready") { x.isDraft = false; save(); }
 }

@@ -190,6 +190,8 @@ export const projectAutomation = sqliteTable("project_automation", {
   maxRounds: integer("max_rounds").notNull().default(3),
   maxOpenPrs: integer("max_open_prs").notNull().default(3),
   maxIssuesPerRun: integer("max_issues_per_run").notNull().default(5),
+  autoMerge: text("auto_merge").notNull().default(""), // "" = only the user merges, otherwise the merge method
+  mergeHold: text("merge_hold").notNull().default(".github/, .claude/, deployment/, migrations/, CLAUDE.md, Dockerfile*, .env*"),
   untrustedPrs: text("untrusted_prs", { mode: "json" }).$type<{ number: number; title: string; author: string; url: string; reason?: "author" | "label" | "skipped" }[]>(),
   lastSyncAt: integer("last_sync_at"),
   lastError: text("last_error"),

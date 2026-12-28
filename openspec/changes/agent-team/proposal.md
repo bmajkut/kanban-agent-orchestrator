@@ -15,7 +15,7 @@ Dziś każdy krok w KAO zaczyna użytkownik: zakłada task, tworzy workspace, ot
 - **Release i Tester**: wersja na staging skonfigurowaną komendą, testy na stagingu, błędy zgłaszane jako issues, które wracają do triage.
 - **Bramki i bezpieczniki**: ręczny merge i produkcja, stan „czeka na mnie”, limity rund, równoległości i otwartych PR, przycisk „stop”.
 
-Poza zakresem: własne etapy w środku cyklu (np. między triage a Developerem), automatyczny merge, wdrożenia produkcyjne, obsługa treści od obcych autorów, izolacja w kontenerach, webhooki, reagowanie na komentarze w PR, rozliczanie kosztów w walucie (agenci działają w ramach subskrypcji Claude).
+Poza zakresem: własne etapy w środku cyklu (np. między triage a Developerem), wdrożenia produkcyjne, obsługa treści od obcych autorów, izolacja w kontenerach, webhooki, reagowanie na komentarze w PR, rozliczanie kosztów w walucie (agenci działają w ramach subskrypcji Claude).
 
 ## Capabilities
 
