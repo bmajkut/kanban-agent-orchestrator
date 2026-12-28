@@ -134,9 +134,21 @@ export async function addLabel(cwd: string, repo: string, n: number, label: stri
   await gh(cwd, ["api", "-X", "POST", `repos/${repo}/issues/${n}/labels`, "-f", `labels[]=${label}`]);
 }
 
+// An issue can be deleted on GitHub for good; there is nothing left to read, comment on or close.
+const isGone = (e: any) => /Could not resolve to an issue/i.test(e?.message ?? "");
+export const issueIsOpen = (cwd: string, repo: string, n: number) =>
+  viewIssue(cwd, repo, n).then((i) => i.state === "open", (e) => {
+    if (isGone(e)) return false;
+    throw e;
+  });
+
 // Publikacje sprawdzają najpierw znacznik — ponowienie po restarcie nie tworzy duplikatu.
 export async function commentOnce(cwd: string, repo: string, kind: "issue" | "pr", n: number, body: string, role: string, jobId: string, part = "") {
-  const cur = await json(cwd, [kind, "view", String(n), "-R", repo, "--json", "comments"]);
+  const cur = await json(cwd, [kind, "view", String(n), "-R", repo, "--json", "comments"]).catch((e) => {
+    if (kind === "issue" && isGone(e)) return null;
+    throw e;
+  });
+  if (!cur) return;
   if ((cur.comments ?? []).some((c: any) => c.body?.includes(jobMarker(jobId, part)))) return;
   await gh(cwd, [kind, "comment", String(n), "-R", repo, "--body-file", "-"], signed(body, role, jobId, part));
 }
@@ -148,7 +160,7 @@ export async function createIssueOnce(cwd: string, repo: string, title: string, 
 }
 
 export async function closeIssue(cwd: string, repo: string, n: number, reason: "completed" | "not planned") {
-  if ((await viewIssue(cwd, repo, n)).state === "closed") return;
+  if (!(await issueIsOpen(cwd, repo, n))) return;
   await gh(cwd, ["issue", "close", String(n), "-R", repo, "--reason", reason]);
 }
 

@@ -54,6 +54,12 @@ export function TeamColumn({ projectId, agents, auto, stages, reload, onBoardCha
               </button>
             </div>
           )}
+          {enabled && auto?.lastError && (
+            <button onClick={() => setPanel("automation")} className="mx-2 mb-2 rounded-lg border border-status-exited/40 bg-status-exited/10 p-3 text-left text-xs">
+              <span className="block text-sm font-medium text-status-exited">Problem reading GitHub</span>
+              <span className="mt-0.5 line-clamp-3 break-words text-text-muted">{auto.lastError}</span>
+            </button>
+          )}
           <button onClick={() => setOpen("new")} className="mx-2 mb-2 rounded-lg border border-dashed border-border px-2 py-1.5 text-left text-sm text-text-faint transition-colors hover:border-border-strong hover:bg-bg-hover hover:text-text">
             + Agent
           </button>

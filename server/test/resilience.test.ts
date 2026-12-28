@@ -171,3 +171,26 @@ test("baza w starym schemacie jest rozszerzana bez utraty danych", () => {
   assert.equal(t.autoState, null);
   assert.ok(git(DIR + "/app", "status") !== undefined);
 });
+
+test("issue usunięte na GitHubie nie zatrzymuje odczytu PR-ów", async () => {
+  await good("PATCH", `/projects/${P}/automation`, { maxOpenPrs: 50 });
+  script("Triage", { out: TRIAGE_OK }, { out: { ...TRIAGE_OK, decision: "decline" } });
+  script("Developer", { commit: "del.txt", out: DONE });
+  script("Reviewer", { out: APPROVE });
+  const a = addIssue("Do usunięcia z taskiem");
+  await step();
+  const b = addIssue("Do usunięcia");
+  await step();
+  const t = task("Do usunięcia z taskiem");
+  editGh((s) => {
+    s.issues = s.issues.filter((i: any) => i.number !== a && i.number !== b);
+    const p = s.prs.find((x: any) => x.number === t.prNumber);
+    s.prs.push({ ...p, number: s.next++, title: "Mój PR", body: "", isDraft: false });
+  });
+  await step();
+  const auto = await good("GET", `/projects/${P}/automation`);
+  assert.equal(auto.lastError, null);
+  assert.ok(task("Mój PR"), "PR-y są czytane dalej");
+  assert.equal(task("Do usunięcia z taskiem").autoState, "closed");
+  assert.equal((await good("GET", `/projects/${P}/issues`)).issues.filter((i: any) => [a, b].includes(i.number) && i.state === "open").length, 0);
+});

@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
-import { agentJobs, githubIssues, projectAutomation, tasks } from "../db/schema.ts";
+import { agentJobs, githubIssues, projectAutomation, tasks, type GithubIssue } from "../db/schema.ts";
 import * as github from "./github.ts";
 import { cancelJobs } from "./queue.ts";
 import * as cycle from "./cycle.ts";
@@ -42,10 +42,15 @@ async function doSync(projectId: string): Promise<void> {
   const a = getAutomation(projectId);
   const project = getProject(projectId);
   if (!a?.enabled || !a.repo || !project) return;
-  await syncIssues(projectId, project.repoPath, a.repo, a.since!);
-  await syncPrs(projectId, project.repoPath, a.repo);
-  await cycle.maybeRelease(projectId);
+  // One item GitHub cannot serve must not stop the rest; the first problem is still reported.
+  const errors: Error[] = [];
+  const attempt: Attempt = (fn) => fn().catch((e) => void errors.push(e));
+  await attempt(() => syncIssues(projectId, project.repoPath, a.repo!, a.since!, attempt));
+  await attempt(() => syncPrs(projectId, project.repoPath, a.repo!, attempt));
+  await attempt(async () => void (await cycle.maybeRelease(projectId)));
+  if (errors.length) throw errors[0];
 }
+type Attempt = (fn: () => Promise<void>) => Promise<void>;
 
 const lastTrusted = (projectId: string, i: github.GhIssue) =>
   i.comments.filter((c) => cycle.isTrusted(projectId, c.author) && !github.isFromKao(c.body)).at(-1)?.id ?? null;
@@ -67,7 +72,7 @@ export function leaveIssues(projectId: string, issues: github.GhIssue[]): void {
   }
 }
 
-async function syncIssues(projectId: string, cwd: string, repo: string, since: string): Promise<void> {
+async function syncIssues(projectId: string, cwd: string, repo: string, since: string, attempt: Attempt): Promise<void> {
   const open = await github.listOpenIssues(cwd, repo);
   for (const i of open.sort((x, y) => x.number - y.number)) {
     const trusted = cycle.isTrusted(projectId, i.author);
@@ -91,20 +96,25 @@ async function syncIssues(projectId: string, cwd: string, repo: string, since: s
   const seen = new Set(open.map((i) => i.number));
   for (const row of db.select().from(githubIssues).where(and(eq(githubIssues.projectId, projectId), eq(githubIssues.state, "open"))).all()) {
     if (seen.has(row.number)) continue;
-    if ((await github.viewIssue(cwd, repo, row.number)).state === "open") continue;
-    cycle.markIssueClosed(projectId, row.number, "Closed on GitHub");
-    cancelJobs(eq(agentJobs.issueId, row.id), "issue closed");
-    const t = row.taskId ? getTask(row.taskId) : undefined;
-    if (t && t.autoState !== "closed") {
-      cancelJobs(eq(agentJobs.taskId, t.id), "issue closed");
-      setState(t.id, "closed");
-    }
+    await attempt(async () => {
+      if (!(await github.issueIsOpen(cwd, repo, row.number))) closeRow(projectId, row);
+    });
+  }
+}
+
+function closeRow(projectId: string, row: GithubIssue): void {
+  cycle.markIssueClosed(projectId, row.number, "Closed on GitHub");
+  cancelJobs(eq(agentJobs.issueId, row.id), "issue closed");
+  const t = row.taskId ? getTask(row.taskId) : undefined;
+  if (t && t.autoState !== "closed") {
+    cancelJobs(eq(agentJobs.taskId, t.id), "issue closed");
+    setState(t.id, "closed");
   }
 }
 
 export const ignoredPr = (projectId: string, n: number) => `ignored_pr:${projectId}:${n}`;
 
-async function syncPrs(projectId: string, cwd: string, repo: string): Promise<void> {
+async function syncPrs(projectId: string, cwd: string, repo: string, attempt: Attempt): Promise<void> {
   const open = await github.listOpenPrs(cwd, repo);
   const foreign: NonNullable<typeof projectAutomation.$inferSelect.untrustedPrs> = [];
   const base = getProject(projectId)!.defaultBranch;
@@ -123,13 +133,11 @@ async function syncPrs(projectId: string, cwd: string, repo: string): Promise<vo
       foreign.push({ number: pr.number, title: pr.title, author: pr.author, url: pr.url, reason });
       continue;
     }
-    const t = cycle.trackPr(projectId, pr);
-    await cycle.onPrUpdate(t.id, pr);
+    await attempt(() => cycle.onPrUpdate(cycle.trackPr(projectId, pr).id, pr));
   }
   patch(projectId, { untrustedPrs: foreign });
   for (const t of tracked) {
-    const pr = open.find((p) => p.number === t.prNumber) ?? (await github.viewPr(cwd, repo, t.prNumber!));
-    await cycle.onPrUpdate(t.id, pr);
+    await attempt(async () => cycle.onPrUpdate(t.id, open.find((p) => p.number === t.prNumber) ?? (await github.viewPr(cwd, repo, t.prNumber!))));
   }
 }
 
