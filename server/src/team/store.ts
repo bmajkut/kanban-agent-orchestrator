@@ -42,7 +42,13 @@ export const getTask = (id: string) => db.select().from(tasks).where(eq(tasks.id
 export const getProject = (id: string) => db.select().from(projects).where(eq(projects.id, id)).get();
 export const getAutomation = (projectId: string): Automation | undefined =>
   db.select().from(projectAutomation).where(eq(projectAutomation.projectId, projectId)).get();
-export const patchTask = (id: string, set: Partial<Task>) => db.update(tasks).set(set).where(eq(tasks.id, id)).run();
+// Modification date: moves only when the content, priority or column really changes (not the order in a column).
+export const touched = (t: Task, set: Partial<Task>): Partial<Task> =>
+  (["title", "description", "priority", "stageId"] as const).some((k) => set[k] !== undefined && set[k] !== t[k]) ? { updatedAt: Math.floor(Date.now() / 1000) } : {};
+export const patchTask = (id: string, set: Partial<Task>) => {
+  const t = getTask(id);
+  if (t) db.update(tasks).set({ ...set, ...touched(t, set) }).where(eq(tasks.id, id)).run();
+};
 export const patchData = (id: string, set: Record<string, any>) => patchTask(id, { autoData: { ...(getTask(id)?.autoData ?? {}), ...set } });
 
 // Bottom of a column (same rule as moving a card by hand).

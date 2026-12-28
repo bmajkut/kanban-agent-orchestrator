@@ -39,6 +39,28 @@ System SHALL allow creating, editing, and deleting tasks with a title and descri
 - **WHEN** the user moves a task to another stage (e.g. drag and drop)
 - **THEN** the system updates the task's `stage_id` and preserves its position within the new column
 
+### Requirement: Sorting tasks within a column
+
+System SHALL allow sorting each column independently by modification date, creation date, or priority, ascending or descending; with no choice made, the manual order (`position`) SHALL apply. The choice SHALL be remembered in the browser.
+
+#### Scenario: Choose a column's sorting
+
+- **WHEN** the user picks a sort criterion in the column header
+- **THEN** that column's tasks are ordered descending by the criterion, while other columns keep their own sorting
+- **AND** the choice survives a page reload
+
+#### Scenario: Move a card while the column is sorted
+
+- **WHEN** the user drops a card from another column into a sorted column
+- **THEN** the task changes its stage and the sorting decides where it appears
+- **AND** reordering by hand within a sorted column leaves the manual order unchanged
+
+#### Scenario: Modification date
+
+- **WHEN** a task's title, description, priority, or stage changes
+- **THEN** the system sets its modification date to the current time
+- **AND** reordering within a column, or saving without an actual change, does not affect it
+
 ### Requirement: Decoupling stage from workspace runtime state
 
 System SHALL treat a task's kanban stage (`stage_id`) and its workspace's runtime state as two independent axes; a change in agent state does NOT need to automatically change the task's stage.

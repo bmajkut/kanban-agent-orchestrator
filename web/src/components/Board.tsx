@@ -4,6 +4,7 @@ import type { Project, Stage, Task, Priority, Workspace, RuntimeStatus } from ".
 import { GithubLinks, StateBadge } from "../team/Decision.tsx";
 import { TeamColumn } from "../team/TeamColumn.tsx";
 import { isWaiting, teamApi, type Agent, type Automation } from "../team/teamApi.ts";
+import { DEFAULT_SORT, SORT_OPTIONS, sortTasks, useColumnSorts, type ColumnSort, type SortKey } from "../taskSort.ts";
 import { ErrorBanner, Field, Modal, ModalActions, PRIORITIES, STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot } from "../ui.tsx";
 
 // Most attention-worthy runtime status among a task's active workspaces (for the card chip).
@@ -38,6 +39,9 @@ export function Board({
   // where the dragged card would land: column + the card it goes before (null = end)
   const [drop, setDrop] = useState<{ stageId: string; beforeId: string | null } | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
+
+  const { sortFor, setSort } = useColumnSorts();
+  const isSorted = (stageId: string) => sortFor(stageId).key !== "position";
 
   const [agents, setAgents] = useState<Agent[]>([]);
   const [auto, setAuto] = useState<Automation | null>(null);
@@ -80,9 +84,9 @@ export function Board({
     })();
   }, [newTaskRequested]);
 
-  // Full (unfiltered) order of a column, top to bottom.
+  // Full (unfiltered) manual order of a column, top to bottom.
   const columnIds = (list: Task[], stageId: string) =>
-    list.filter((t) => t.stageId === stageId).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt).map((t) => t.id);
+    sortTasks(list.filter((t) => t.stageId === stageId), DEFAULT_SORT).map((t) => t.id);
 
   // Put a task into a column at `index` of that column (without the task itself).
   const moveTask = async (taskId: string, stageId: string, index: number) => {
@@ -101,13 +105,16 @@ export function Board({
   };
 
   const dropAt = (taskId: string, stageId: string, beforeId: string | null) => {
+    // A sorted column decides the place itself: only a change of column counts.
+    if (isSorted(stageId) && tasks.find((t) => t.id === taskId)?.stageId === stageId) return;
     const ids = columnIds(tasks, stageId).filter((id) => id !== taskId);
     const at = beforeId ? ids.indexOf(beforeId) : -1;
     moveTask(taskId, stageId, at === -1 ? ids.length : at);
   };
 
   // Card under the pointer → insert before the first card whose middle is below it.
-  const beforeIdAt = (column: HTMLElement, y: number): string | null => {
+  const beforeIdAt = (column: HTMLElement, stageId: string, y: number): string | null => {
+    if (isSorted(stageId)) return null;
     for (const el of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
       if (el.dataset.taskId === dragTask) continue;
       const r = el.getBoundingClientRect();
@@ -123,6 +130,7 @@ export function Board({
     const ids = columnIds(tasks, t.stageId);
     const i = ids.indexOf(t.id);
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (isSorted(t.stageId)) return;
       const to = e.key === "ArrowUp" ? i - 1 : i + 1;
       if (to < 0 || to >= ids.length) return;
       moveTask(t.id, t.stageId, to);
@@ -130,7 +138,8 @@ export function Board({
       const si = stages.findIndex((s) => s.id === t.stageId) + (e.key === "ArrowLeft" ? -1 : 1);
       const target = stages[si];
       if (!target) return;
-      moveTask(t.id, target.id, Math.min(i, columnIds(tasks, target.id).length));
+      const end = columnIds(tasks, target.id).length;
+      moveTask(t.id, target.id, isSorted(target.id) ? end : Math.min(i, end));
     }
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-id="${t.id}"]`)?.focus());
   };
@@ -148,7 +157,9 @@ export function Board({
       <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
         <TeamColumn projectId={project.id} agents={agents} auto={auto} stages={stages} reload={() => void loadTeam()} onBoardChanged={() => void load()} />
         {stages.map((stage) => {
-          const colTasks = tasks.filter((t) => t.stageId === stage.id && matches(t)).sort((a, b) => a.position - b.position || a.createdAt - b.createdAt);
+          const sort = sortFor(stage.id);
+          const sorted = isSorted(stage.id);
+          const colTasks = sortTasks(tasks.filter((t) => t.stageId === stage.id && matches(t)), sort);
           return (
             <section
               key={stage.id}
@@ -157,7 +168,7 @@ export function Board({
                 if (!dragTask) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
-                const beforeId = beforeIdAt(e.currentTarget, e.clientY);
+                const beforeId = beforeIdAt(e.currentTarget, stage.id, e.clientY);
                 if (drop?.stageId !== stage.id || drop.beforeId !== beforeId) setDrop({ stageId: stage.id, beforeId });
               }}
               onDragLeave={(e) => {
@@ -165,7 +176,7 @@ export function Board({
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (dragTask) dropAt(dragTask, stage.id, beforeIdAt(e.currentTarget, e.clientY));
+                if (dragTask) dropAt(dragTask, stage.id, beforeIdAt(e.currentTarget, stage.id, e.clientY));
                 endDrag();
               }}
               className={`flex min-w-[280px] flex-1 basis-0 flex-col rounded-xl border bg-bg-elevated transition-colors ${
@@ -175,6 +186,7 @@ export function Board({
               <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
                 <span className="text-sm font-semibold text-text">{stage.name}</span>
                 <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-muted">{colTasks.length}</span>
+                <ColumnSortControl stageName={stage.name} sort={sort} onChange={(s) => setSort(stage.id, s)} />
               </div>
               <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-2 pt-1">
                 {colTasks.map((t) => {
@@ -182,7 +194,7 @@ export function Board({
                   const st = taskStatus(t.id, workspaces);
                   // drop indicator: a line drawn above (or below the last) card, no layout shift
                   const lineAbove = drop?.stageId === stage.id && drop.beforeId === t.id;
-                  const lineBelow = drop?.stageId === stage.id && drop.beforeId === null && t.id === colTasks.filter((x) => x.id !== dragTask).at(-1)?.id;
+                  const lineBelow = !sorted && drop?.stageId === stage.id && drop.beforeId === null && t.id === colTasks.filter((x) => x.id !== dragTask).at(-1)?.id;
                   return (
                     <button
                       key={t.id}
@@ -249,6 +261,50 @@ export function Board({
         />
       )}
     </>
+  );
+}
+
+function ColumnSortControl({
+  stageName,
+  sort,
+  onChange,
+}: {
+  stageName: string;
+  sort: ColumnSort;
+  onChange: (sort: ColumnSort) => void;
+}) {
+  const active = sort.key !== "position";
+  const dirLabel = sort.dir === "desc" ? "Descending" : "Ascending";
+  return (
+    <div className={`ml-auto flex flex-shrink-0 items-center gap-0.5 text-xs ${active ? "text-accent" : "text-text-muted"}`}>
+      <select
+        value={sort.key}
+        onChange={(e) => {
+          const key = e.target.value as SortKey;
+          // A new criterion starts descending: newest / most urgent on top.
+          onChange(key === "position" ? DEFAULT_SORT : { key, dir: "desc" });
+        }}
+        title="Sort column"
+        aria-label={`Sort column ${stageName}`}
+        className="cursor-pointer rounded-md bg-bg-elevated py-0.5 outline-none transition-colors hover:bg-bg-hover hover:text-text focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        {SORT_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value} className="bg-bg-panel text-text">
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {active && (
+        <button
+          onClick={() => onChange({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          title={`${dirLabel} — click to reverse`}
+          aria-label={`${dirLabel} — reverse the order of column ${stageName}`}
+          className="rounded-md px-1 py-0.5 transition-colors hover:bg-bg-hover hover:text-text"
+        >
+          {sort.dir === "desc" ? "↓" : "↑"}
+        </button>
+      )}
+    </div>
   );
 }
 

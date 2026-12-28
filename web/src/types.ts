@@ -26,6 +26,7 @@ export interface Task {
   priority: Priority;
   position: number;
   createdAt: number;
+  updatedAt: number;
   // agent team cycle (absent = manual task)
   autoState?: string | null;
   autoKind?: string | null;

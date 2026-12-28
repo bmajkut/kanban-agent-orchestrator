@@ -29,6 +29,7 @@ export const tasks = sqliteTable("tasks", {
   priority: text("priority").notNull().default("medium"),
   position: integer("position").notNull().default(0),
   createdAt: integer("created_at").notNull().default(now),
+  updatedAt: integer("updated_at").notNull().default(now),
   // --- cykl zespołu agentów (null = task ręczny, poza automatyzacją) ---
   autoState: text("auto_state"),
   autoKind: text("auto_kind"), // issue | pr | release | custom

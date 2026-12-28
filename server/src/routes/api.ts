@@ -7,6 +7,7 @@ import * as gitSvc from "../git/gitService.ts";
 import * as wsSvc from "../services/workspaceService.ts";
 import * as fsSvc from "../services/fsService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { touched } from "../team/store.ts";
 import { stageInUse, teamApi, teamOnProjectDelete, teamOnTaskDelete } from "./team.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
 
@@ -201,19 +202,20 @@ api.patch("/tasks/:id", async (c) => {
   const body = await c.req.json<{ title?: string; description?: string; stageId?: string; position?: number; priority?: string }>();
   const t = db.select().from(tasks).where(eq(tasks.id, id)).get();
   if (!t) return c.json(err("task does not exist"), 404);
+  const next = {
+    title: body.title?.trim() || t.title,
+    description: body.description ?? t.description,
+    stageId: body.stageId || t.stageId,
+    priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
+    // changing the column without a position (status select) → bottom of the new column
+    position:
+      body.position ??
+      (body.stageId && body.stageId !== t.stageId
+        ? (db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, body.stageId)).get()?.n ?? 0)
+        : t.position),
+  };
   db.update(tasks)
-    .set({
-      title: body.title?.trim() || t.title,
-      description: body.description ?? t.description,
-      stageId: body.stageId || t.stageId,
-      priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
-      // changing the column without a position (status select) → bottom of the new column
-      position:
-        body.position ??
-        (body.stageId && body.stageId !== t.stageId
-          ? (db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, body.stageId)).get()?.n ?? 0)
-          : t.position),
-    })
+    .set({ ...next, ...touched(t, next) })
     .where(eq(tasks.id, id))
     .run();
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
@@ -239,7 +241,7 @@ api.post("/stages/:id/move-task", async (c) => {
   const index = Math.max(0, Math.min(column.length, Math.floor(Number(body.index) || 0)));
   column.splice(index, 0, t.id);
   db.transaction((tx) => {
-    column.forEach((id, position) => tx.update(tasks).set({ stageId, position }).where(eq(tasks.id, id)).run());
+    column.forEach((id, position) => tx.update(tasks).set({ stageId, position, ...(id === t.id ? touched(t, { stageId }) : {}) }).where(eq(tasks.id, id)).run());
   });
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, t.id)).get()));
 });
