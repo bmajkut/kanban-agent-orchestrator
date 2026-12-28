@@ -7,6 +7,13 @@ import { fileURLToPath } from "node:url";
 import { api } from "./routes/api.ts";
 import { agentRunner } from "./agent/agentRunner.ts";
 import { PORT, HOST } from "./config.ts";
+import { subscribe } from "./agent/logHub.ts";
+import { startDispatcher } from "./team/dispatcher.ts";
+import { startMonitor } from "./team/monitor.ts";
+import { getJob, readJobLog } from "./team/store.ts";
+import { db } from "./db/index.ts";
+import { workspaces } from "./db/schema.ts";
+import { eq } from "drizzle-orm";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = join(__dirname, "..", "public");
@@ -17,7 +24,7 @@ const app = new Hono();
 app.route("/api", api);
 app.get("/health", (c) => c.json({ ok: true }));
 
-// Serwowanie zbudowanego frontendu (produkcja). Ścieżki absolutne — odporne na cwd (npx).
+// Serve the built frontend (production). Absolute paths — resilient to cwd (npx).
 const MIME: Record<string, string> = {
   ".js": "text/javascript",
   ".css": "text/css",
@@ -35,11 +42,11 @@ if (hasBuild) {
     c.header("content-type", MIME[extname(file)] || "application/octet-stream");
     return c.body(readFileSync(file));
   });
-  // SPA fallback — każda inna ścieżka zwraca index.html.
+  // SPA fallback — every other path returns index.html.
   app.get("*", (c) => c.html(readFileSync(join(PUBLIC_DIR, "index.html"), "utf8")));
 } else {
   app.get("/", (c) =>
-    c.text("agent-board: brak buildu frontendu. Uruchom `npm run dev` (Vite na :5173) albo `npm run build`."),
+    c.text("agent-board: no frontend build found. Run `npm run dev` (Vite on :5173) or `npm run build`."),
   );
 }
 
@@ -48,7 +55,7 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, (info) =>
   console.log(`\n  agent-board → http://${where}:${info.port} (bind ${HOST})${hasBuild ? "" : "  (API; frontend dev: http://localhost:5173)"}\n`);
 });
 
-/* ---------------- WebSocket: terminal na żywo ---------------- */
+/* ---------------- WebSocket: live terminal ---------------- */
 
 const wss = new WebSocketServer({ noServer: true });
 
@@ -64,6 +71,14 @@ const wss = new WebSocketServer({ noServer: true });
 wss.on("connection", async (ws, req: any) => {
   const url = new URL(req.url, "http://localhost");
   const workspaceId = url.searchParams.get("workspaceId");
+  const jobId = url.searchParams.get("jobId");
+  if (jobId && getJob(jobId)) {
+    // Przebieg akcji agenta — podgląd tylko do odczytu.
+    const out = { send: (data: string) => ws.readyState === ws.OPEN && ws.send(data) };
+    out.send(readJobLog(jobId));
+    ws.on("close", subscribe(`job:${jobId}`, out));
+    return;
+  }
   if (!workspaceId) {
     ws.close();
     return;
@@ -71,14 +86,22 @@ wss.on("connection", async (ws, req: any) => {
 
   const client = { send: (data: string) => ws.readyState === ws.OPEN && ws.send(data) };
 
+  const row = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
+  if (row?.agentId && !row.takenOver) {
+    // Workspace agenta: podgląd na żywo, bez startu PTY (terminal dopiero po „Przejmij”).
+    client.send(agentRunner.replayFromDb(workspaceId));
+    ws.on("close", subscribe(`ws:${workspaceId}`, client));
+    return;
+  }
+
   if (!agentRunner.isAlive(workspaceId)) {
     try {
       await agentRunner.startOrResume(workspaceId);
     } catch (e: any) {
-      // Sesja niedostępna (np. zarchiwizowany workspace) — pokaż historię z DB do odczytu.
+      // Session unavailable (e.g. archived workspace) — show read-only history from the DB.
       const replay = agentRunner.replayFromDb(workspaceId);
       if (replay) client.send(replay);
-      client.send(`\r\n\x1b[33m[sesja nieaktywna: ${e.message}]\x1b[0m\r\n`);
+      client.send(`\r\n\x1b[33m[session inactive: ${e.message}]\x1b[0m\r\n`);
       ws.close();
       return;
     }
@@ -99,3 +122,5 @@ wss.on("connection", async (ws, req: any) => {
 
   ws.on("close", () => agentRunner.detach(workspaceId, client));
 });
+
+startDispatcher(startMonitor);

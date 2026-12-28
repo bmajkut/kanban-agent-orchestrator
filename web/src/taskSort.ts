@@ -9,10 +9,10 @@ export interface ColumnSort {
 }
 
 export const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: "position", label: "Domyślnie" },
-  { value: "updatedAt", label: "Data modyfikacji" },
-  { value: "createdAt", label: "Data utworzenia" },
-  { value: "priority", label: "Priorytet" },
+  { value: "position", label: "Manual" },
+  { value: "updatedAt", label: "Modified" },
+  { value: "createdAt", label: "Created" },
+  { value: "priority", label: "Priority" },
 ];
 
 export const DEFAULT_SORT: ColumnSort = { key: "position", dir: "asc" };
@@ -21,10 +21,10 @@ const PRIORITY_RANK: Record<Priority, number> = { low: 0, medium: 1, high: 2, ur
 
 const sortValue = (t: Task, key: SortKey) => (key === "priority" ? PRIORITY_RANK[t.priority] ?? 1 : t[key]);
 
-// Zwraca nową tablicę; przy równych wartościach zachowuje domyślną kolejność (position).
+// Returns a new array; ties keep the manual order.
 export function sortTasks(tasks: Task[], { key, dir }: ColumnSort): Task[] {
   const sign = dir === "asc" ? 1 : -1;
-  return [...tasks].sort((a, b) => sign * (sortValue(a, key) - sortValue(b, key)) || a.position - b.position);
+  return [...tasks].sort((a, b) => sign * (sortValue(a, key) - sortValue(b, key)) || a.position - b.position || a.createdAt - b.createdAt);
 }
 
 const STORAGE_KEY = "agent-board:column-sort";
@@ -42,17 +42,17 @@ function readSorts(): Record<string, ColumnSort> {
   }
 }
 
-// Sortowanie per kolumna (stage.id), pamiętane w przeglądarce.
+// Sorting per column (stage.id), remembered in the browser.
 export function useColumnSorts() {
   const [sorts, setSorts] = useState(readSorts);
   const setSort = (stageId: string, sort: ColumnSort) => {
-    // Odczyt ze storage, żeby nie nadpisać zmian z innej karty.
+    // Re-read storage so changes made in another tab aren't overwritten.
     const next = { ...readSorts(), [stageId]: sort };
     setSorts(next);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
-      // brak dostępu do storage — sortowanie działa do odświeżenia strony
+      // no storage access — sorting lasts until the page is reloaded
     }
   };
   return { sortFor: (stageId: string) => sorts[stageId] ?? DEFAULT_SORT, setSort };

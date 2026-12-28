@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 
-// Katalog danych aplikacji (baza SQLite). Nadpisywalny przez AGENT_BOARD_DATA_DIR.
+// App data directory (SQLite database). Overridable via AGENT_BOARD_DATA_DIR.
 export const DATA_DIR = process.env.AGENT_BOARD_DATA_DIR || join(homedir(), ".agent-board");
 mkdirSync(DATA_DIR, { recursive: true });
 
@@ -10,18 +10,26 @@ export const DB_PATH = join(DATA_DIR, "agent-board.db");
 
 export const PORT = Number(process.env.PORT || 3001);
 
-// Interfejs nasłuchu. W produkcji ustaw HOST=127.0.0.1 (loopback) — aplikacja nie ma
-// autoryzacji i działa w trybie YOLO, więc nie może być osiągalna spoza tailnetu.
-// Dev domyślnie 0.0.0.0 (wygoda: proxy Vite, dostęp z innego urządzenia w sieci deva).
+// Listen interface. In production set HOST=127.0.0.1 (loopback) — the app has no
+// authorization and runs in YOLO mode, so it must not be reachable outside the tailnet.
+// Dev defaults to 0.0.0.0 (convenience: Vite proxy, access from another device on the dev network).
 export const HOST = process.env.HOST || "0.0.0.0";
 
-// Katalog sesji Claude Code (do kasowania historii przy usuwaniu workspace'a).
+// Claude Code session directory (for deleting history when a workspace is removed).
 export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
 
-// Podkatalog w repo projektu, w którym tworzymy worktree per workspace.
+// Subdirectory in the project repo where per-workspace worktrees are created.
 export const WORKTREES_SUBDIR = ".worktrees";
 
-// Tryb "YOLO" — agent nie pyta o zgodę na każdy ruch (jak vibe-kanban).
-// Domyślnie włączony; wyłącz ustawiając AGENT_BOARD_YOLO=false.
+// Binaria narzędzi (nadpisywalne w testach).
+export const CLAUDE_BIN = process.env.AGENT_BOARD_CLAUDE_BIN || "claude";
+export const GH_BIN = process.env.AGENT_BOARD_GH_BIN || "gh";
+
+// Default parent directory for repos created from the app (when a project is created
+// without pointing at an existing repo). Overridable via AGENT_BOARD_PROJECTS_DIR.
+export const PROJECTS_DIR = process.env.AGENT_BOARD_PROJECTS_DIR || join(homedir(), "agent-board-projects");
+
+// "YOLO" mode — the agent doesn't ask for approval on every action (like vibe-kanban).
+// Enabled by default; disable with AGENT_BOARD_YOLO=false.
 export const YOLO = process.env.AGENT_BOARD_YOLO !== "false";
 

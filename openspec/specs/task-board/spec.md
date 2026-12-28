@@ -2,64 +2,70 @@
 
 ## Purpose
 
-Kanban board per projekt: definiowalne etapy (kolumny), zarządzanie taskami oraz rozdzielenie etapu kanban od stanu runtime workspace’a.
+Kanban board per project: configurable stages (columns), task management, and keeping a task's kanban stage independent of its workspace's runtime state.
 
 ## Requirements
 
-### Requirement: Definiowalne etapy (kolumny) kanban per projekt
+### Requirement: Configurable kanban stages (columns) per project
 
-System SHALL pozwalać na definiowanie uporządkowanych etapów (kolumn) per projekt; nowy projekt SHALL otrzymywać domyślny zestaw kanban (np. Todo, In Progress, In Review, Done).
+System SHALL allow defining an ordered set of stages (columns) per project; a new project SHALL receive a default kanban set (e.g. Todo, In Progress, In Review, Done).
 
-#### Scenario: Domyślne etapy nowego projektu
+#### Scenario: Default stages for a new project
 
-- **WHEN** powstaje nowy projekt
-- **THEN** system tworzy domyślne etapy kanban w ustalonej kolejności
+- **WHEN** a new project is created
+- **THEN** the system creates the default kanban stages in a fixed order
 
-#### Scenario: Dodanie, zmiana nazwy i kolejności etapów
+#### Scenario: Add, rename, and reorder stages
 
-- **WHEN** użytkownik dodaje etap, zmienia jego nazwę lub kolejność
-- **THEN** system zapisuje zmiany i odzwierciedla nową strukturę kolumn na boardzie
+- **WHEN** the user adds a stage, renames it, or reorders it
+- **THEN** the system saves the changes and reflects the new column structure on the board
 
-#### Scenario: Usunięcie etapu zawierającego taski
+#### Scenario: Delete a stage containing tasks
 
-- **WHEN** użytkownik usuwa etap, w którym są taski
-- **THEN** system wymaga przeniesienia tasków do innego etapu albo blokuje usunięcie
+- **WHEN** the user deletes a stage that contains tasks
+- **THEN** the system requires moving the tasks to another stage first, or blocks the deletion
 
-### Requirement: Taski na boardzie
+### Requirement: Tasks on the board
 
-System SHALL umożliwiać tworzenie, edycję i usuwanie tasków z tytułem i opisem; task MUST należeć do dokładnie jednego etapu.
+System SHALL allow creating, editing, and deleting tasks with a title and description; a task MUST belong to exactly one stage.
 
-#### Scenario: Utworzenie taska
+#### Scenario: Create a task
 
-- **WHEN** użytkownik tworzy task w projekcie
-- **THEN** system zapisuje task z tytułem, opisem i przypisuje go do wskazanego (domyślnie pierwszego) etapu
+- **WHEN** the user creates a task in a project
+- **THEN** the system saves the task with a title and description, and assigns it to the specified (default: first) stage
 
-#### Scenario: Przeniesienie taska między etapami
+#### Scenario: Move a task between stages
 
-- **WHEN** użytkownik przenosi task do innego etapu (np. drag&drop)
-- **THEN** system aktualizuje `stage_id` taska i zachowuje jego kolejność w nowej kolumnie
+- **WHEN** the user moves a task to another stage (e.g. drag and drop)
+- **THEN** the system updates the task's `stage_id` and preserves its position within the new column
 
-### Requirement: Sortowanie tasków w kolumnie
+### Requirement: Sorting tasks within a column
 
-System SHALL umożliwiać niezależne sortowanie każdej kolumny po dacie modyfikacji, dacie utworzenia lub priorytecie, rosnąco albo malejąco; bez wyboru SHALL obowiązywać domyślna kolejność (`position`). Wybór SHALL być pamiętany w przeglądarce.
+System SHALL allow sorting each column independently by modification date, creation date, or priority, ascending or descending; with no choice made, the manual order (`position`) SHALL apply. The choice SHALL be remembered in the browser.
 
-#### Scenario: Wybór sortowania kolumny
+#### Scenario: Choose a column's sorting
 
-- **WHEN** użytkownik wybiera kryterium sortowania w nagłówku kolumny
-- **THEN** taski tej kolumny układają się malejąco wg kryterium, a pozostałe kolumny zachowują swoje sortowanie
-- **AND** wybór obowiązuje po odświeżeniu strony
+- **WHEN** the user picks a sort criterion in the column header
+- **THEN** that column's tasks are ordered descending by the criterion, while other columns keep their own sorting
+- **AND** the choice survives a page reload
 
-#### Scenario: Aktualizacja daty modyfikacji
+#### Scenario: Move a card while the column is sorted
 
-- **WHEN** użytkownik zmienia treść, priorytet lub etap taska
-- **THEN** system ustawia datę modyfikacji taska na bieżącą
-- **AND** zapis bez faktycznej zmiany jej nie przesuwa
+- **WHEN** the user drops a card from another column into a sorted column
+- **THEN** the task changes its stage and the sorting decides where it appears
+- **AND** reordering by hand within a sorted column leaves the manual order unchanged
 
-### Requirement: Rozdzielenie etapu od stanu runtime workspace’a
+#### Scenario: Modification date
 
-System SHALL traktować etap kanban taska (`stage_id`) i stan runtime workspace’a jako dwie niezależne osie; zmiana stanu agenta NIE MUSI automatycznie zmieniać etapu taska.
+- **WHEN** a task's title, description, priority, or stage changes
+- **THEN** the system sets its modification date to the current time
+- **AND** reordering within a column, or saving without an actual change, does not affect it
 
-#### Scenario: Agent zmienia stan, etap pozostaje
+### Requirement: Decoupling stage from workspace runtime state
 
-- **WHEN** workspace taska zmienia `runtime_status` (np. z running na waiting-for-input)
-- **THEN** etap taska na kanbanie pozostaje bez zmian, dopóki użytkownik sam go nie przeniesie
+System SHALL treat a task's kanban stage (`stage_id`) and its workspace's runtime state as two independent axes; a change in agent state does NOT need to automatically change the task's stage.
+
+#### Scenario: Agent changes state, stage stays put
+
+- **WHEN** a task's workspace changes `runtime_status` (e.g. from running to waiting-for-input)
+- **THEN** the task's kanban stage remains unchanged until the user moves it themselves

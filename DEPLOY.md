@@ -1,15 +1,17 @@
-# Deployment — agent-board za Tailscale (pm2, port 80)
+# Deployment — agent-board behind Tailscale (pm2, port 80)
 
-agent-board uruchamiany jako usługa **pm2**, nasłuchujący wyłącznie na `127.0.0.1:3001`, a port **80 w sieci Tailscale** wystawia **Tailscale Serve**. Jeden proces serwuje frontend + `/api` + `/ws`.
+agent-board runs as a **pm2** service, listening only on `127.0.0.1:3001`, while port **80 on the tailnet** is exposed via a **Tailscale Service** (`svc:kao`, reachable at `http://kao.pancake-opah.ts.net/`). One process serves the frontend + `/api` + `/ws`.
 
-> ⚠️ **Bezpieczeństwo.** Aplikacja **nie ma autoryzacji** i uruchamia agenta w trybie YOLO
-> (`--dangerously-skip-permissions`). Tailnet to **jedyna** granica bezpieczeństwa.
-> Nigdy `HOST=0.0.0.0` w prod, nigdy `npm run dev` w prod, nigdy poza tailnet.
+> On this server (`vps`), tailnet traffic goes through **Tailscale Services** (VIP), the same way vibe-kanban does (`svc:vps-vibekanban`) — not a plain `tailscale serve` on the hostname. Each new service-host requires **one-time approval in the admin console** (Tailscale → Services → kao → approve host `vps`).
 
-## Architektura
+> ⚠️ **Security.** The application has **no authorization** and runs the agent in YOLO mode
+> (`--dangerously-skip-permissions`). The tailnet is the **only** security boundary.
+> Never `HOST=0.0.0.0` in prod, never `npm run dev` in prod, never expose it outside the tailnet.
+
+## Architecture
 
 ```
-  urządzenie w tailnecie ──http://<maszyna>:80──►  tailscaled (Serve)
+  device on the tailnet ──http://<machine>:80──►  tailscaled (Serve)
                                                         │ proxy
                                                         ▼
                                           pm2 → node --import tsx server/src/index.ts
@@ -17,80 +19,94 @@ agent-board uruchamiany jako usługa **pm2**, nasłuchujący wyłącznie na `127
                                                   ├─ /            frontend (server/public)
                                                   ├─ /api         REST
                                                   └─ /ws          terminal (WebSocket/PTY)
-  LAN / internet publiczny → NIE dosięga (loopback + brak portu na 0.0.0.0)
+  LAN / public internet → cannot reach it (loopback + no bind on 0.0.0.0)
 ```
 
-Frontend i backend to **jeden origin** — ukrycie tego procesu za VPN chowa oba.
+Frontend and backend are a **single origin** — hiding this one process behind the VPN hides both.
 
-## Wymagania na serwerze
+## Server requirements
 
 - Node ≥ 22, npm
-- `pm2` globalnie: `npm i -g pm2`
-- `tailscale` zainstalowany i zalogowany (`tailscale up`), z dostępną funkcją Serve
-- Toolchain do kompilacji modułów natywnych (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
-  (np. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
-- `git` (z obsługą worktree) oraz `claude` (Claude Code CLI) — workspace’y odpalają agenta
-- Repozytoria projektów muszą istnieć na serwerze pod ścieżkami, które wskażesz w aplikacji (`repo_path`)
+- `pm2` installed globally: `npm i -g pm2`
+- `tailscale` installed and logged in (`tailscale up`), with Serve available
+- Toolchain to compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
+  (e.g. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
+- `git` (with worktree support) and `claude` (Claude Code CLI) — workspaces start the agent
+- For the agent team: `gh` logged in on the account that runs pm2 (`gh auth status`) and a working `git push` to `origin`
+- Project repositories must already exist on the server at the paths you point the app to (`repo_path`)
 
-## Pierwsze uruchomienie (bootstrap)
+## First run (bootstrap)
 
 ```bash
-cd /ścieżka/do/agent-board
-npm ci                 # instaluje zależności (w tym tsx — runtime) i kompiluje moduły natywne
-npm run build          # frontend → server/public
+cd /path/to/agent-board
+npm ci                 # installs dependencies (incl. tsx runtime) and compiles native modules
+npm run build           # frontend → server/public
 
 pm2 start ecosystem.config.cjs
-pm2 save               # zapisuje listę procesów
-pm2 startup            # wypisze komendę systemd do wklejenia — wykonaj ją (autostart po reboocie)
+pm2 save               # persists the process list
+pm2 startup            # prints a systemd command to paste — run it (autostart on reboot)
+                       # (on this server the pm2-vibe systemd unit is already enabled — `pm2 save` is enough)
 
-tailscale serve --bg --http=80 http://127.0.0.1:3001
+# Wystawienie jako Tailscale Service na porcie 80:
+tailscale serve --service=svc:kao --http=80 http://127.0.0.1:3001
+# ↑ konfiguruje proxy i rozgłasza host jako proxy usługi svc:kao.
+#   Następnie ZATWIERDŹ host w panelu admina: Tailscale → Services → kao → approve host `vps`.
 ```
 
-Sprawdź:
+Verify:
 ```bash
-curl -s http://127.0.0.1:3001/health           # {"ok":true}
-tailscale serve status                           # mapowanie :80 → 127.0.0.1:3001
-# z innego urządzenia w tailnecie: http://<nazwa-maszyny>/  oraz otwórz terminal taska
+curl -s http://127.0.0.1:3001/health           # {"ok":true}  (locally)
+tailscale serve status                           # svc:kao :80 → 127.0.0.1:3001 mapping
+curl -s http://kao.pancake-opah.ts.net/health   # {"ok":true}  (via tailnet, AFTER host approval)
+# from another device on the tailnet: http://kao.pancake-opah.ts.net/  and open a task's terminal
 ```
 
-## Aktualizacja (po git pull)
+## Updating (after git pull)
 
 ```bash
 npm ci && npm run build
 pm2 startOrReload ecosystem.config.cjs
 ```
-Reload w trybie fork = krótki restart. Żywe sesje terminala (PTY w pamięci) zrywają się, ale
-`agent_session_id` i logi są w SQLite — po ponownym wejściu terminal wznawia się przez `--resume`.
+Fork-mode reload = a brief restart. Live terminal sessions (in-memory PTY) drop, but
+`agent_session_id` and logs live in SQLite — reopening the terminal resumes via `--resume`.
 
-## Spike: WebSocket przez Tailscale Serve
+## Agent team
 
-Terminal działa po WebSocket (`/ws`). Po pierwszym uruchomieniu **zweryfikuj**, że Tailscale Serve
-przepuszcza upgrade:
+- Before the first deployment of a version with the agent team, back up the database: `sqlite3 ~/.agent-board/agent-board.db ".backup $HOME/agent-board-backup.db"`. Schema changes are additive and automation is off by default.
+- Restarting while agents work is safe: interrupted actions go back to the queue and resume their session. The exception is a staging deployment in progress — it is not retried and waits for the user's decision.
+- Only one process runs the team on a given database. `npm run dev` next to pm2 shows "run by another KAO process".
+- Troubleshooting: `pm2 logs agent-board | grep team`, the sync status in the "Automation" dialog, runs in the agent's history.
 
-1. Otwórz `http://<maszyna-tailnet>/` w tailnecie.
-2. Wejdź w task → workspace → zakładka **Terminal**.
-3. Powinien pojawić się żywy output agenta i reagować na klawiaturę.
+## Spike: WebSocket through Tailscale Serve
 
-- ✅ Działa → gotowe.
-- ❌ Output nie leci, a **lokalnie** (`curl 127.0.0.1:3001/health` + terminal na localhost) działa →
-  problem z proxy WS w Serve. Fallback:
-  - sprawdź wersję: `tailscale version` (nowsze wersje proxują WS transparentnie),
-  - alternatywnie wystaw przez bezpośredni bind na adres tailscale (wymaga `setcap` na node lub
-    roota oraz `HOST=<adres-tailscale>` + `PORT=80` — patrz design.md, decyzja D1 alternatywa).
+The terminal runs over WebSocket (`/ws`). On first deploy, **verify** that Tailscale Serve
+passes the upgrade through:
 
-> Uwaga: `tailscale serve --http=80` serwuje plaintext w obrębie tailnetu; ruch i tak jest
-> szyfrowany WireGuardem. Jeśli wolisz HTTPS/443 z darmowym certem: `tailscale serve --bg 3001`
-> (domyślnie 443) zamiast `--http=80`.
+1. Open `http://<tailnet-machine>/` on the tailnet.
+2. Go to task → workspace → the **Terminal** tab.
+3. You should see live agent output and it should react to keyboard input.
+
+- ✅ Works → done.
+- ❌ No output, but it works **locally** (`curl 127.0.0.1:3001/health` + terminal on localhost) →
+  a WS proxying issue in Serve. Fallback:
+  - check the version: `tailscale version` (newer versions proxy WS transparently),
+  - alternatively, bind directly to the tailscale address (requires `setcap` on node or
+    root, plus `HOST=<tailscale-address>` + `PORT=80` — see design.md, decision D1 alternative).
+
+> Note: `tailscale serve --http=80` serves plaintext within the tailnet; the traffic is still
+> encrypted by WireGuard. If you'd rather have HTTPS/443 with a free cert: `tailscale serve --bg 3001`
+> (defaults to 443) instead of `--http=80`.
 
 ## Rollback
 
 ```bash
-pm2 delete agent-board
-tailscale serve --http=80 off        # lub: tailscale serve reset
+pm2 delete agent-board && pm2 save
+tailscale serve --service=svc:kao --http=80 off   # turn off the service proxy
+tailscale serve clear svc:kao                      # remove all svc:kao configuration
 ```
 
-## Operowanie przez Claude
+## Operating it via Claude
 
-W repo jest skill **`deploy`** (`.claude/skills/deploy/SKILL.md`) — po uruchomieniu Claude Code w tym
-katalogu wystarczy poprosić o status/deploy/restart, a Claude użyje powyższych komend z zachowaniem
-barierek bezpieczeństwa (opisanych też w `CLAUDE.md`).
+This repo includes a **`deploy`** skill (`.claude/skills/deploy/SKILL.md`) — once Claude Code is
+running in this directory, just ask for status/deploy/restart, and Claude will use the commands
+above while respecting the security guardrails (also documented in `CLAUDE.md`).

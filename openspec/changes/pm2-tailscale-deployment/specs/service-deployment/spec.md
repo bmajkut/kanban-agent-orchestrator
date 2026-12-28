@@ -1,71 +1,71 @@
 ## ADDED Requirements
 
-### Requirement: Uruchamianie jako usługa pm2
+### Requirement: Running as a pm2 service
 
-System SHALL dostarczać konfigurację pm2 (`ecosystem.config.cjs`), która uruchamia serwer jako pojedynczy, nadzorowany proces przez `node --import tsx server/src/index.ts`, z autorestartem i zmiennymi środowiskowymi (`PORT`, `HOST`, `AGENT_BOARD_DATA_DIR`, `NODE_ENV`).
+System SHALL provide a pm2 configuration (`ecosystem.config.cjs`) that runs the server as a single, supervised process via `node --import tsx server/src/index.ts`, with autorestart and environment variables (`PORT`, `HOST`, `AGENT_BOARD_DATA_DIR`, `NODE_ENV`).
 
-#### Scenario: Start usługi przez pm2
+#### Scenario: Start the service via pm2
 
-- **WHEN** użytkownik uruchamia `pm2 start ecosystem.config.cjs`
-- **THEN** powstaje proces `agent-board` nadzorowany przez pm2, serwujący frontend, `/api` i `/ws`
+- **WHEN** the user runs `pm2 start ecosystem.config.cjs`
+- **THEN** an `agent-board` process is created, supervised by pm2, serving the frontend, `/api`, and `/ws`
 
-#### Scenario: Runtime ma dostęp do tsx
+#### Scenario: The runtime has access to tsx
 
-- **WHEN** instalowane są zależności produkcyjne
-- **THEN** `tsx` jest dostępny (jest w `dependencies`, nie tylko `devDependencies`), więc `node --import tsx` działa bez devDeps
+- **WHEN** production dependencies are installed
+- **THEN** `tsx` is available (it's in `dependencies`, not only `devDependencies`), so `node --import tsx` works without devDeps
 
-### Requirement: Bind wyłącznie do interfejsu nieosiągalnego spoza tailnetu
+### Requirement: Bind only to an interface unreachable from outside the tailnet
 
-System SHALL w konfiguracji produkcyjnej wiązać serwer HTTP/WebSocket do `127.0.0.1` (loopback) poprzez zmienną `HOST`; aplikacja NIE MOŻE w produkcji nasłuchiwać na `0.0.0.0`. Domyślnie (dev) `HOST` MOŻE pozostać `0.0.0.0`.
+System SHALL, in the production configuration, bind the HTTP/WebSocket server to `127.0.0.1` (loopback) via the `HOST` variable; the application MUST NOT listen on `0.0.0.0` in production. By default (dev), `HOST` MAY remain `0.0.0.0`.
 
-#### Scenario: Produkcyjny bind na loopback
+#### Scenario: Production bind on loopback
 
-- **WHEN** usługa startuje z `HOST=127.0.0.1`
-- **THEN** serwer nasłuchuje tylko na loopbacku i nie jest osiągalny z LAN-u ani z interfejsu publicznego
+- **WHEN** the service starts with `HOST=127.0.0.1`
+- **THEN** the server listens only on loopback and is unreachable from the LAN or any public interface
 
-#### Scenario: Brak ekspozycji z pominięciem VPN
+#### Scenario: No exposure bypassing the VPN
 
-- **WHEN** ktoś próbuje połączyć się z adresu LAN/publicznego bezpośrednio na port aplikacji
-- **THEN** połączenie nie dochodzi do skutku (aplikacja słucha tylko na loopbacku)
+- **WHEN** someone tries to connect from a LAN/public address directly to the application's port
+- **THEN** the connection fails (the application listens only on loopback)
 
-### Requirement: Ekspozycja portu 80 wyłącznie w tailnecie przez Tailscale Serve
+### Requirement: Expose port 80 only within the tailnet via Tailscale Serve
 
-System SHALL udostępniać aplikację na porcie 80 w sieci Tailscale za pomocą Tailscale Serve (`tailscale serve --bg --http=80 http://127.0.0.1:3001`), bez wiązania portu uprzywilejowanego przez node i bez uprawnień roota dla procesu aplikacji.
+System SHALL expose the application on port 80 on the Tailscale network via Tailscale Serve (`tailscale serve --bg --http=80 http://127.0.0.1:3001`), without node binding a privileged port and without root privileges for the application process.
 
-#### Scenario: Dostęp przez tailnet na porcie 80
+#### Scenario: Access via the tailnet on port 80
 
-- **WHEN** urządzenie w tailnecie otwiera `http://<maszyna>:80`
-- **THEN** Tailscale Serve przekazuje ruch do `127.0.0.1:3001`, a użytkownik widzi aplikację
+- **WHEN** a device on the tailnet opens `http://<machine>:80`
+- **THEN** Tailscale Serve forwards the traffic to `127.0.0.1:3001`, and the user sees the application
 
-#### Scenario: Frontend i backend chowane razem
+#### Scenario: Frontend and backend hidden together
 
-- **WHEN** aplikacja działa w produkcji
-- **THEN** ten sam proces (jeden origin) serwuje frontend (`server/public`), `/api` i `/ws`, więc ukrycie tego procesu za VPN chowa frontend i backend jednocześnie; dev-server Vite NIE jest uruchamiany w produkcji
+- **WHEN** the application runs in production
+- **THEN** the same process (single origin) serves the frontend (`server/public`), `/api`, and `/ws`, so hiding this process behind the VPN hides the frontend and backend at once; the Vite dev server is NOT run in production
 
-#### Scenario: WebSocket terminala działa przez Serve
+#### Scenario: The terminal's WebSocket works through Serve
 
-- **WHEN** użytkownik w tailnecie otwiera terminal taska (połączenie `/ws`)
-- **THEN** Tailscale Serve poprawnie przekazuje WebSocket upgrade i terminal działa na żywo
+- **WHEN** a user on the tailnet opens a task's terminal (a `/ws` connection)
+- **THEN** Tailscale Serve correctly forwards the WebSocket upgrade and the terminal works live
 
-### Requirement: Przeżycie restartu serwera
+### Requirement: Survive a server restart
 
-System SHALL zapewniać, że usługa i ekspozycja portu 80 wstają automatycznie po reboocie (`pm2 save` + `pm2 startup`; konfiguracja Tailscale Serve trwała w `tailscaled`).
+System SHALL ensure the service and the port 80 exposure come back up automatically after a reboot (`pm2 save` + `pm2 startup`; the Tailscale Serve configuration persists in `tailscaled`).
 
-#### Scenario: Po reboocie usługa wraca
+#### Scenario: The service comes back after a reboot
 
-- **WHEN** serwer zostaje zrestartowany
-- **THEN** pm2 wskrzesza proces `agent-board`, a Tailscale Serve nadal mapuje port 80 — bez ręcznej interwencji
+- **WHEN** the server is restarted
+- **THEN** pm2 resurrects the `agent-board` process, and Tailscale Serve still maps port 80 — with no manual intervention
 
-### Requirement: Runbook operowalny przez Claude
+### Requirement: A runbook Claude can operate
 
-System SHALL dostarczać skill projektowy (`.claude/skills/deploy/SKILL.md`) widoczny po uruchomieniu Claude Code w repo, opisujący operacje: status, deploy (build + reload), restart, stop, bootstrap (pm2 + Tailscale Serve), health-check — wraz z barierkami bezpieczeństwa, które MUSZĄ być też udokumentowane w `CLAUDE.md`.
+System SHALL provide a project skill (`.claude/skills/deploy/SKILL.md`), visible once Claude Code starts in the repo, describing these operations: status, deploy (build + reload), restart, stop, bootstrap (pm2 + Tailscale Serve), health-check — along with security guardrails that MUST also be documented in `CLAUDE.md`.
 
-#### Scenario: Claude używa runbooka po starcie
+#### Scenario: Claude uses the runbook after starting
 
-- **WHEN** Claude Code zostaje uruchomiony w repo agent-board
-- **THEN** skill `deploy` jest dostępny i pozwala Claude wykonać operacje pm2/Tailscale zgodnie z udokumentowaną procedurą
+- **WHEN** Claude Code is started in the agent-board repo
+- **THEN** the `deploy` skill is available and lets Claude perform pm2/Tailscale operations per the documented procedure
 
-#### Scenario: Barierki bezpieczeństwa egzekwowane w dokumentacji
+#### Scenario: Security guardrails enforced in documentation
 
-- **WHEN** Claude konsultuje runbook/`CLAUDE.md`
-- **THEN** znajduje jednoznaczne zakazy: nie wiązać `0.0.0.0` w prod, nie uruchamiać `npm run dev` w prod, nie wystawiać aplikacji poza tailnet (brak auth + tryb YOLO)
+- **WHEN** Claude consults the runbook/`CLAUDE.md`
+- **THEN** it finds unambiguous prohibitions: never bind `0.0.0.0` in prod, never run `npm run dev` in prod, never expose the application outside the tailnet (no auth + YOLO mode)

@@ -1,31 +1,31 @@
 ## Why
 
-`agent-board` ma działać na serwerze użytkownika jako trwała usługa, dostępna wyłącznie w sieci Tailscale (za VPN), na porcie 80. Dziś aplikację uruchamia się ręcznie (`npm run dev`/`npm start`), nasłuchuje na `0.0.0.0` i wymaga `tsx`, który jest w `devDependencies`. Dla deploymentu potrzebny jest proces zarządzany przez pm2, bezpieczne związanie do loopbacku, ekspozycja portu 80 przez Tailscale Serve oraz runbook, którego Claude Code użyje po uruchomieniu w repo. Jest to krytyczne ze względu na bezpieczeństwo: aplikacja **nie ma żadnej autoryzacji** i uruchamia agenta w trybie YOLO (`--dangerously-skip-permissions`), więc sieć (tailnet) jest jedyną granicą bezpieczeństwa.
+`agent-board` needs to run on the user's server as a persistent service, reachable only over the Tailscale network (behind a VPN), on port 80. Today the application is started manually (`npm run dev`/`npm start`), listens on `0.0.0.0`, and requires `tsx`, which sits in `devDependencies`. Deployment needs a process managed by pm2, a safe bind to loopback, port 80 exposure via Tailscale Serve, and a runbook that Claude Code can use once it's running in the repo. This is security-critical: the application has **no authorization at all** and runs the agent in YOLO mode (`--dangerously-skip-permissions`), so the network (tailnet) is the only security boundary.
 
 ## What Changes
 
-- **Konfiguracja pm2** (`ecosystem.config.cjs`): uruchamia serwer przez `node --import tsx server/src/index.ts`, jeden nadzorowany proces, env (`PORT`, `HOST`, `AGENT_BOARD_DATA_DIR`, `NODE_ENV`), autorestart.
-- **Bind do loopbacku w produkcji**: serwer honoruje zmienną `HOST` (domyślnie `0.0.0.0` w dev, ustawiana na `127.0.0.1` w prod). Bez tego aplikacja słucha na wszystkich interfejsach i można ją dosięgnąć z LAN-u z pominięciem Tailscale. Drobna zmiana w `config.ts` i `index.ts`.
-- **`tsx` przeniesiony z `devDependencies` do `dependencies`**: runtime uruchamia kod TypeScript, więc `tsx` jest potrzebny w produkcji.
-- **Ekspozycja portu 80 przez Tailscale Serve**: `tailscale serve --bg --http=80 http://127.0.0.1:3001` mapuje port 80 w tailnecie na lokalny proces; node nie wiąże portu uprzywilejowanego, brak roota, brak ekspozycji poza tailnet.
-- **Zunifikowany origin**: w produkcji backend serwuje zbudowany frontend (`server/public`) + `/api` + `/ws` z jednego procesu; chowając ten jeden proces za VPN chowamy frontend i backend naraz. Zasada: w prod **nie** uruchamiać `npm run dev`.
-- **Skill `deploy`** (`.claude/skills/deploy/SKILL.md`): runbook, którego Claude użyje po starcie w repo — status / deploy / restart / stop / bootstrap / health, z barierkami bezpieczeństwa.
-- **`CLAUDE.md`**: świadomość operacyjna + twarde barierki (nigdy bind `0.0.0.0` w prod, nigdy `npm run dev` w prod, nigdy poza tailnet).
-- **`DEPLOY.md`**: pełna procedura (prereki `node-pty`, build, pm2 start/save/startup, Tailscale Serve, weryfikacja).
-- **Spike**: potwierdzenie, że `tailscale serve` przepuszcza WebSocket upgrade dla `/ws` (żywy terminal).
+- **pm2 configuration** (`ecosystem.config.cjs`): runs the server via `node --import tsx server/src/index.ts`, a single supervised process, env vars (`PORT`, `HOST`, `AGENT_BOARD_DATA_DIR`, `NODE_ENV`), autorestart.
+- **Bind to loopback in production**: the server honors the `HOST` variable (defaults to `0.0.0.0` in dev, set to `127.0.0.1` in prod). Without this the application listens on every interface and can be reached from the LAN, bypassing Tailscale. A small change in `config.ts` and `index.ts`.
+- **`tsx` moved from `devDependencies` to `dependencies`**: the runtime executes TypeScript code, so `tsx` is needed in production.
+- **Port 80 exposure via Tailscale Serve**: `tailscale serve --bg --http=80 http://127.0.0.1:3001` maps port 80 on the tailnet to the local process; node never binds a privileged port, no root needed, no exposure outside the tailnet.
+- **Unified origin**: in production the backend serves the built frontend (`server/public`) + `/api` + `/ws` from a single process; hiding this one process behind the VPN hides the frontend and backend together. Rule: never run `npm run dev` in prod.
+- **`deploy` skill** (`.claude/skills/deploy/SKILL.md`): a runbook for Claude to use once started in the repo — status / deploy / restart / stop / bootstrap / health, with security guardrails.
+- **`CLAUDE.md`**: operational awareness + hard guardrails (never bind `0.0.0.0` in prod, never `npm run dev` in prod, never expose outside the tailnet).
+- **`DEPLOY.md`**: the full procedure (`node-pty` prerequisites, build, pm2 start/save/startup, Tailscale Serve, verification).
+- **Spike**: confirm that `tailscale serve` passes through the WebSocket upgrade for `/ws` (the live terminal).
 
 ## Capabilities
 
 ### New Capabilities
-- `service-deployment`: uruchamianie agent-board jako trwałej usługi pm2, związanej do loopbacku, wystawionej na porcie 80 wyłącznie w tailnecie przez Tailscale Serve, z przeżyciem reboota i runbookiem operowalnym przez Claude.
+- `service-deployment`: running agent-board as a persistent pm2 service, bound to loopback, exposed on port 80 only within the tailnet via Tailscale Serve, surviving reboots, with a runbook Claude can operate.
 
 ### Modified Capabilities
-<!-- Brak zmian wymagań istniejących capability. Bind HOST to dodatek konfiguracyjny, nie zmiana zachowania istniejących speców live-terminal/agent-session. -->
+<!-- No changes to requirements of existing capabilities. The HOST bind is a configuration addition, not a behavior change to the existing live-terminal/agent-session specs. -->
 
 ## Impact
 
-- **Kod**: `server/src/config.ts` (+`HOST`), `server/src/index.ts` (`serve({ hostname: HOST })`), `package.json` (`tsx` do `dependencies`).
-- **Nowe pliki**: `ecosystem.config.cjs`, `DEPLOY.md`, `CLAUDE.md`, `.claude/skills/deploy/SKILL.md`.
-- **Zależności runtime na serwerze**: `pm2` (globalnie), `tailscale` (z funkcją Serve), toolchain do kompilacji `node-pty`/`better-sqlite3` (python3, make, g++).
-- **Bezpieczeństwo**: jedyną granicą jest tailnet — żaden interfejs publiczny/LAN nie może dosięgnąć aplikacji (loopback + Tailscale Serve).
-- **Bez zmian**: zachowanie aplikacji (kanban, workspace, terminal, diff) pozostaje identyczne; to warstwa uruchomieniowa.
+- **Code**: `server/src/config.ts` (+`HOST`), `server/src/index.ts` (`serve({ hostname: HOST })`), `package.json` (`tsx` moved to `dependencies`).
+- **New files**: `ecosystem.config.cjs`, `DEPLOY.md`, `CLAUDE.md`, `.claude/skills/deploy/SKILL.md`.
+- **Server runtime dependencies**: `pm2` (global), `tailscale` (with Serve), the toolchain to compile `node-pty`/`better-sqlite3` (python3, make, g++).
+- **Security**: the tailnet is the only boundary — no public/LAN interface can reach the application (loopback + Tailscale Serve).
+- **No change**: application behavior (kanban, workspace, terminal, diff) stays identical; this is purely the run layer.

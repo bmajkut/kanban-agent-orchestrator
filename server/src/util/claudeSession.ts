@@ -2,8 +2,8 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CLAUDE_PROJECTS_DIR } from "../config.ts";
 
-// Kasuje plik(i) sesji Claude Code dla danego session_id (przy usuwaniu workspace'a).
-// Skanuje wszystkie katalogi projektów, bo munging cwd->nazwa katalogu bywa nietrywialny.
+// Deletes the Claude Code session file(s) for a given session_id (when a workspace is deleted).
+// Scans every project directory, since the cwd->directory-name mangling can be non-trivial.
 export function deleteClaudeSession(sessionId: string): void {
   if (!sessionId) return;
   let dirs: string[];

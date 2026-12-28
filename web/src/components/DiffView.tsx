@@ -42,16 +42,16 @@ export function DiffView({ workspaceId }: { workspaceId: string }) {
   useEffect(load, [workspaceId]);
 
   if (error) return <div className="p-4 text-status-exited">{error}</div>;
-  if (!files) return <div className="p-4 text-text-muted">Ładowanie diffa…</div>;
+  if (!files) return <div className="p-4 text-text-muted">Loading diff…</div>;
   if (files.length === 0)
-    return <div className="p-8 text-center text-text-muted">Brak zmian względem gałęzi bazowej.</div>;
+    return <div className="p-8 text-center text-text-muted">No changes against the base branch.</div>;
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b border-border px-4 py-2 text-xs text-text-muted">
-        <span>{files.length} zmienionych plików</span>
+        <span>{files.length} changed files</span>
         <button onClick={load} className="rounded px-2 py-1 hover:bg-bg-hover">
-          Odśwież
+          Refresh
         </button>
       </div>
       <div className="flex-1 overflow-y-auto">
@@ -69,7 +69,7 @@ export function DiffView({ workspaceId }: { workspaceId: string }) {
                 <span className="text-status-exited">-{f.deletions}</span>
               </span>
             </button>
-            {open[f.path] && (f.binary ? <div className="px-6 py-2 text-xs text-text-faint">plik binarny</div> : <DiffPatch patch={f.patch} />)}
+            {open[f.path] && (f.binary ? <div className="px-6 py-2 text-xs text-text-faint">binary file</div> : <DiffPatch patch={f.patch} />)}
           </div>
         ))}
       </div>
