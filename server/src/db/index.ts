@@ -32,7 +32,8 @@ sqlite.exec(`
     description TEXT NOT NULL DEFAULT '',
     priority TEXT NOT NULL DEFAULT 'medium',
     position INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
   CREATE TABLE IF NOT EXISTS workspaces (
@@ -66,6 +67,13 @@ sqlite.exec(`
 const taskCols = sqlite.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
 if (!taskCols.some((c) => c.name === "priority")) {
   sqlite.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'");
+}
+// Jw. dla updated_at. ALTER TABLE nie przyjmuje DEFAULT (unixepoch()), stąd 0 + uzupełnienie datą utworzenia.
+if (!taskCols.some((c) => c.name === "updated_at")) {
+  sqlite.transaction(() => {
+    sqlite.exec("ALTER TABLE tasks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
+    sqlite.exec("UPDATE tasks SET updated_at = created_at");
+  })();
 }
 
 export const db = drizzle(sqlite, { schema });

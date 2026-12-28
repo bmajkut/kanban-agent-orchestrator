@@ -25,6 +25,7 @@ export interface Task {
   priority: Priority;
   position: number;
   createdAt: number;
+  updatedAt: number;
 }
 
 export type RuntimeStatus = "idle" | "running" | "waiting-for-input" | "exited";

@@ -24,7 +24,7 @@ Pełna procedura bezpiecznego uruchomienia: **[DEPLOY.md](./DEPLOY.md)**. Skrót
 ## Funkcje
 
 - Projekty z przypisanym katalogiem repo git i gałęzią bazową
-- Kanban z definiowalnymi etapami; taski z opisem i priorytetem (opis = pierwszy prompt agenta)
+- Kanban z definiowalnymi etapami; taski z opisem i priorytetem (opis = pierwszy prompt agenta); sortowanie każdej kolumny osobno (data modyfikacji / utworzenia, priorytet)
 - Wiele workspace’ów per task; workspace = git worktree (nowa lub istniejąca gałąź)
 - Żywy terminal Claude Code (xterm + WebSocket + PTY) z bufrem/replay
 - Podgląd diffa worktree (`base...HEAD` + niezacommitowane)

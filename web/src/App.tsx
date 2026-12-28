@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { navigate, usePath } from "./router.ts";
 import type { Project, Stage, Task, Priority, Workspace } from "./types.ts";
+import { SORT_OPTIONS, DEFAULT_SORT, sortTasks, useColumnSorts, type ColumnSort, type SortKey } from "./taskSort.ts";
 import { TaskModal } from "./components/TaskModal.tsx";
 import { WorkspaceView } from "./components/WorkspaceView.tsx";
 import { ConfirmDialog } from "./components/ConfirmDialog.tsx";
@@ -283,6 +284,7 @@ function Board({
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const { sortFor, setSort } = useColumnSorts();
 
   const load = async () => {
     const s = await api.listStages(project.id);
@@ -338,7 +340,8 @@ function Board({
 
       <div className="flex flex-1 gap-3 overflow-x-auto p-4">
         {stages.map((stage) => {
-          const colTasks = tasks.filter((t) => t.stageId === stage.id).sort((a, b) => a.position - b.position);
+          const sort = sortFor(stage.id);
+          const colTasks = sortTasks(tasks.filter((t) => t.stageId === stage.id), sort);
           return (
             <div
               key={stage.id}
@@ -356,9 +359,10 @@ function Board({
                 dragOver === stage.id ? "border-accent ring-1 ring-accent/40" : "border-border"
               }`}
             >
-              <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
-                <span className="text-sm font-semibold text-text">{stage.name}</span>
-                <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-faint">{colTasks.length}</span>
+              <div className="flex items-center gap-2 px-3 pb-1.5 pt-2.5">
+                <span className="min-w-0 truncate text-sm font-semibold text-text" title={stage.name}>{stage.name}</span>
+                <ColumnSortControl stageName={stage.name} sort={sort} onChange={(s) => setSort(stage.id, s)} />
+                <span className="flex-shrink-0 rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-faint">{colTasks.length}</span>
               </div>
               <button
                 onClick={() => setNewTaskStage(stage.id)}
@@ -421,6 +425,50 @@ function Board({
         />
       )}
     </>
+  );
+}
+
+function ColumnSortControl({
+  stageName,
+  sort,
+  onChange,
+}: {
+  stageName: string;
+  sort: ColumnSort;
+  onChange: (sort: ColumnSort) => void;
+}) {
+  const active = sort.key !== "position";
+  const dirLabel = sort.dir === "desc" ? "Malejąco" : "Rosnąco";
+  return (
+    <div className={`ml-auto flex flex-shrink-0 items-center gap-0.5 text-xs ${active ? "text-accent" : "text-text-faint"}`}>
+      <select
+        value={sort.key}
+        onChange={(e) => {
+          const key = e.target.value as SortKey;
+          // Nowe kryterium startuje malejąco: najnowsze / najpilniejsze na górze.
+          onChange(key === "position" ? DEFAULT_SORT : { key, dir: "desc" });
+        }}
+        title="Sortowanie kolumny"
+        aria-label={`Sortowanie kolumny ${stageName}`}
+        className="cursor-pointer rounded-md bg-bg-elevated py-0.5 outline-none transition-colors hover:bg-bg-hover hover:text-text focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        {SORT_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value} className="bg-bg-panel text-text">
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {active && (
+        <button
+          onClick={() => onChange({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          title={`${dirLabel} — kliknij, aby odwrócić`}
+          aria-label={`${dirLabel} — odwróć kolejność kolumny ${stageName}`}
+          className="rounded-md px-1 py-0.5 transition-colors hover:bg-bg-hover hover:text-text"
+        >
+          {sort.dir === "desc" ? "↓" : "↑"}
+        </button>
+      )}
+    </div>
   );
 }
 

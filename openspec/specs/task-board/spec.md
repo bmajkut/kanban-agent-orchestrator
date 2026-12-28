@@ -39,6 +39,22 @@ System SHALL umożliwiać tworzenie, edycję i usuwanie tasków z tytułem i opi
 - **WHEN** użytkownik przenosi task do innego etapu (np. drag&drop)
 - **THEN** system aktualizuje `stage_id` taska i zachowuje jego kolejność w nowej kolumnie
 
+### Requirement: Sortowanie tasków w kolumnie
+
+System SHALL umożliwiać niezależne sortowanie każdej kolumny po dacie modyfikacji, dacie utworzenia lub priorytecie, rosnąco albo malejąco; bez wyboru SHALL obowiązywać domyślna kolejność (`position`). Wybór SHALL być pamiętany w przeglądarce.
+
+#### Scenario: Wybór sortowania kolumny
+
+- **WHEN** użytkownik wybiera kryterium sortowania w nagłówku kolumny
+- **THEN** taski tej kolumny układają się malejąco wg kryterium, a pozostałe kolumny zachowują swoje sortowanie
+- **AND** wybór obowiązuje po odświeżeniu strony
+
+#### Scenario: Aktualizacja daty modyfikacji
+
+- **WHEN** użytkownik zmienia treść, priorytet lub etap taska
+- **THEN** system ustawia datę modyfikacji taska na bieżącą
+- **AND** zapis bez faktycznej zmiany jej nie przesuwa
+
 ### Requirement: Rozdzielenie etapu od stanu runtime workspace’a
 
 System SHALL traktować etap kanban taska (`stage_id`) i stan runtime workspace’a jako dwie niezależne osie; zmiana stanu agenta NIE MUSI automatycznie zmieniać etapu taska.

@@ -144,14 +144,17 @@ api.patch("/tasks/:id", async (c) => {
   const body = await c.req.json<{ title?: string; description?: string; stageId?: string; position?: number; priority?: string }>();
   const t = db.select().from(tasks).where(eq(tasks.id, id)).get();
   if (!t) return c.json(err("task nie istnieje"), 404);
+  const next = {
+    title: body.title?.trim() || t.title,
+    description: body.description ?? t.description,
+    stageId: body.stageId || t.stageId,
+    priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
+    position: body.position ?? t.position,
+  };
+  // Data modyfikacji rośnie tylko przy faktycznej zmianie (np. nie po upuszczeniu w tej samej kolumnie).
+  const changed = (Object.keys(next) as (keyof typeof next)[]).some((k) => next[k] !== t[k]);
   db.update(tasks)
-    .set({
-      title: body.title?.trim() || t.title,
-      description: body.description ?? t.description,
-      stageId: body.stageId || t.stageId,
-      priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
-      position: body.position ?? t.position,
-    })
+    .set({ ...next, updatedAt: changed ? sql`(unixepoch())` : t.updatedAt })
     .where(eq(tasks.id, id))
     .run();
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
