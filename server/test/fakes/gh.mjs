@@ -38,7 +38,7 @@ else if (v === "list") {
   save();
 } else {
   const x = (k === "issue" ? s.issues : s.prs).find((i) => i.number === Number(a[2]));
-  if (!x) { process.stderr.write("not found"); process.exit(1); }
+  if (!x) { process.stderr.write(`GraphQL: Could not resolve to ${k === "issue" ? "an issue or pull request" : "a PullRequest"} with the number of ${a[2]}. (repository.${k})`); process.exit(1); }
   if (v === "view") out(k === "pr" ? pr(x) : x);
   else if (v === "comment") { x.comments.push({ id: `C${s.next++}`, author: { login: "me" }, body: stdin(), createdAt: now() }); save(); }
   else if (v === "close") { x.state = "CLOSED"; x.reason = opt("--reason"); save(); }
