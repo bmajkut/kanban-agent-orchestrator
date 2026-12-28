@@ -56,8 +56,24 @@ System SHALL zlecać review każdej nowej wersji PR po zakończeniu checków. Uw
 - **WHEN** liczba powrotów PR do autora osiąga limit
 - **THEN** task zostaje oznaczony „czeka na mnie” i kolejne akcje nie startują
 
-### Requirement: Merge należy do użytkownika
-System MUST NOT wykonywać merge PR ani wdrożenia produkcyjnego.
+### Requirement: Merge za zgodą użytkownika
+System MUST NOT wykonywać wdrożenia produkcyjnego ani merge PR użytkownika. PR zespołu SHALL domyślnie czekać na merge użytkownika. Użytkownik MUST móc osobno dla projektu włączyć samodzielny merge i podać pliki, których zmiany zawsze zostają dla niego.
+
+#### Scenario: Samodzielny merge
+- **WHEN** merge jest włączony, checki przeszły, a Reviewer i agenci blokujący zaakceptowali aktualną wersję PR zespołu
+- **THEN** system scala dokładnie tę wersję wybraną metodą, a cykl biegnie dalej
+
+#### Scenario: Zmiana zastrzeżonych plików
+- **WHEN** PR zmienia plik z listy użytkownika
+- **THEN** czeka na jego merge, a task podaje powód
+
+#### Scenario: Brak pewności
+- **WHEN** PR nie ma checków, jest szkicem, ma nowszą wersję albo otworzył go agent uruchamiany po merge
+- **THEN** system go nie scala
+
+#### Scenario: Nieudany merge
+- **WHEN** GitHub odmawia merge
+- **THEN** powód jest widoczny w tasku, a system ponawia próbę przy następnym odczycie
 
 #### Scenario: PR gotowy
 - **WHEN** PR przeszedł review i checki

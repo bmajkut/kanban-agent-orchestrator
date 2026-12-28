@@ -5,6 +5,7 @@ import { agentJobs, githubIssues, projectAutomation, tasks, type GithubIssue } f
 import * as github from "./github.ts";
 import { cancelJobs } from "./queue.ts";
 import * as cycle from "./cycle.ts";
+import { tryMerge } from "./merge.ts";
 import { wantsIssue, wantsPr } from "./labels.ts";
 import { getApp, getAutomation, getProject, getTask, setState } from "./store.ts";
 
@@ -138,6 +139,7 @@ async function syncPrs(projectId: string, cwd: string, repo: string, attempt: At
   patch(projectId, { untrustedPrs: foreign });
   for (const t of tracked) {
     await attempt(async () => cycle.onPrUpdate(t.id, open.find((p) => p.number === t.prNumber) ?? (await github.viewPr(cwd, repo, t.prNumber!))));
+    await tryMerge(t.id);
   }
 }
 

@@ -8,6 +8,7 @@ import { isLocked } from "../agent/sessionLocks.ts";
 import { archiveWorkspace, releaseAgentBranch } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
 import { afterMergeAgents, reviewersOf } from "./labels.ts";
+import { tryMerge } from "./merge.ts";
 import { phrases } from "./phrases.ts";
 import { activeJobs, cancelJobs, enqueue } from "./queue.ts";
 import { coreAgent, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
@@ -132,21 +133,23 @@ export function requestReviews(task: Task, suffix = ""): void {
   }
 }
 
+const reviewJobs = (task: Task) =>
+  db.select().from(agentJobs).where(eq(agentJobs.taskId, task.id)).orderBy(asc(agentJobs.createdAt)).all().filter((j) => j.payload.sha === task.prSha);
+// The latest review of the current version by each agent whose approval counts.
+export function gatesOf(task: Task): AgentJob[] {
+  const latest = new Map(reviewJobs(task).filter((j) => j.payload.gate).map((j) => [j.agentId, j]));
+  return [...latest.values()].filter((j) => {
+    const ag = getAgent(j.agentId);
+    return ag && !ag.deletedAt && (ag.kind === "core" || (ag.enabled && ag.blocking));
+  });
+}
+
 // Zbiorcza decyzja: czekamy na Reviewera i wszystkich włączonych agentów blokujących dla tego samego SHA.
 export async function evaluateReviews(taskId: string): Promise<void> {
   const task = getTask(taskId);
   if (!task || task.autoState !== "reviewing" || !task.prSha) return;
-  const latest = new Map<string, AgentJob>();
-  let asked = false;
-  for (const j of db.select().from(agentJobs).where(eq(agentJobs.taskId, taskId)).orderBy(asc(agentJobs.createdAt)).all()) {
-    if (j.payload.sha !== task.prSha) continue;
-    asked = true;
-    if (j.payload.gate) latest.set(j.agentId, j);
-  }
-  const gates = [...latest.values()].filter((j) => {
-    const ag = getAgent(j.agentId);
-    return ag && !ag.deletedAt && (ag.kind === "core" || (ag.enabled && ag.blocking));
-  });
+  const asked = reviewJobs(task).length > 0;
+  const gates = gatesOf(task);
   const due = reviewersOf(task, labelsOf(task));
   if (due.length && !asked) return; // reviews of this version have not been requested yet
   if (due.some((ag) => ag.kind === "core") && !gates.some((j) => j.kind === "review")) return;
@@ -165,6 +168,7 @@ export async function evaluateReviews(taskId: string): Promise<void> {
     if ((await github.viewPr(cwd, a.repo!, task.prNumber!)).draft) await github.markReady(cwd, a.repo!, task.prNumber!);
   }
   setState(taskId, "awaiting_merge", gates.length ? "PR ready — waiting for your merge" : "No agent has to approve this PR — merging is up to you");
+  await tryMerge(taskId);
 }
 
 export const isBlockingReview = (r: any) => r?.verdict === "request_changes" || (r?.findings ?? []).some((f: any) => f.severity === "blocking");

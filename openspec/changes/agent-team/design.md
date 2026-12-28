@@ -29,7 +29,7 @@ Task powstaje po akceptacji w triage (D7) i ma `auto_state`, niezależny od kolu
 | `developing` | push i draft PR → `reviewing` |
 | `reviewing` | Reviewer i agenci blokujący (D13) → `awaiting_merge` lub `changes_requested` |
 | `changes_requested` | autor PR (Developer lub własny agent) w tej samej sesji → `reviewing` |
-| `awaiting_merge` | merge użytkownika → `merged` |
+| `awaiting_merge` | merge użytkownika albo, po włączeniu w projekcie, samego KAO → `merged` |
 | `awaiting_human` | decyzja użytkownika wznawia od wskazanego kroku |
 | `merged` | czeka na wydanie; bez stagingu od razu `closed` |
 | `closed` | koniec: zmiana dostarczona lub błąd niepotwierdzony; issue zamknięte |

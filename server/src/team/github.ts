@@ -54,6 +54,7 @@ export interface GhPr {
   base: string;
   draft: boolean;
   conflicting: boolean;
+  mergeable: boolean; // false also while GitHub is still working it out
   checks: Checks;
   failedChecks: { name: string; url: string }[];
   state: "open" | "merged" | "closed";
@@ -101,6 +102,7 @@ const toPr = (p: any): GhPr => {
     base: p.baseRefName,
     draft: !!p.isDraft,
     conflicting: p.mergeable === "CONFLICTING",
+    mergeable: p.mergeable === "MERGEABLE",
     checks,
     failedChecks: failed,
     state: String(p.state).toLowerCase() as GhPr["state"],
@@ -179,6 +181,9 @@ export async function createDraftPrOnce(
 }
 
 export const markReady = (cwd: string, repo: string, n: number) => gh(cwd, ["pr", "ready", String(n), "-R", repo]);
+
+// GitHub refuses when the PR has moved past the reviewed commit.
+export const mergePr = (cwd: string, repo: string, n: number, sha: string, method: string) => gh(cwd, ["pr", "merge", String(n), "-R", repo, `--${method}`, "--match-head-commit", sha]);
 
 export async function createPrereleaseOnce(cwd: string, repo: string, version: string, sha: string, notes: string) {
   try {

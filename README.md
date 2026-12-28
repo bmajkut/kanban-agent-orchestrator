@@ -47,7 +47,7 @@ The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOA
 The "Team" column on the board. A monitor reads GitHub through `gh` every 2 minutes, and a dispatcher in the backend runs agents non-interactively (`claude -p`, within your Claude subscription):
 
 ```
-issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework → your merge
+issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework → merge (yours by default)
       → Release (staging) → Tester → issue closed / new issues
 ```
 
@@ -61,7 +61,8 @@ issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework →
 - **Ask** under the Activity sends a question to the agent, also long after the task is finished. It answers from its own conversation and only reads; nothing changes in the code, the PR or the task.
 - An issue declined by Triage stays on GitHub with a comment. Your new comment or "Assess again" starts another assessment.
 - Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.
-- KAO never merges and never deploys to production.
+- By default only you merge. In **Automation → Merging** you can let the team merge its own PRs: all checks have to pass, the exact version has to be approved, and changes to the listed files (deployment, workflows, migrations…) still wait for you.
+- KAO never merges your PRs and never deploys to production.
 
 > ⚠️ Developer, Tester and agents with full permissions run on your system account. Trust only authors you would give server access to, and protect the main branch on GitHub. A repo open to strangers needs agent isolation first.
 

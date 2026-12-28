@@ -9,20 +9,20 @@ type Num = "maxRounds" | "maxOpenPrs" | "maxIssuesPerRun" | "releaseMinPrs" | "r
 type StageKey = "stageTodo" | "stageProgress" | "stageReview" | "stageDone";
 const LIMITS: [Num, string, string, string, number][] = [
   ["maxRounds", "Fix attempts per PR", "times", "How many times the Developer may correct the same PR: after review, failed checks or a conflict with the main branch.\n\nAfter that the task stops and waits for your decision, so agents don't go around in circles.", 20],
-  ["maxOpenPrs", "Agent tasks open at once", "tasks", "How many tasks the Developer may have open, from the start of the work until you merge the PR.\n\nAt the limit it doesn't start new ones. Merge or finish something to make room.", 50],
+  ["maxOpenPrs", "Agent tasks open at once", "tasks", "How many tasks the Developer may have open, from the start of the work until its PR is merged.\n\nAt the limit it doesn't start new ones. Merge or finish something to make room.", 50],
   ["maxIssuesPerRun", "New issues from one run", "issues", "How many GitHub issues the Tester, or your own agent that reports issues, may create in one run.\n\nThe most serious ones go first, the rest are skipped.", 50],
 ];
 const RELEASE: [Num, string, string, string, number][] = [
-  ["releaseMinPrs", "Deploy after", "merged PRs", "A staging deploy starts once this many merged PRs are waiting for it.\n\n1 = after every merge.", 100],
-  ["releaseMaxAgeH", "…but no later than after", "hours", "When fewer PRs are waiting, the deploy still starts after this time, counted from the oldest merge.", 8760],
+  ["releaseMinPrs", "After (PRs)", "merged PRs", "A staging deploy starts once this many merged PRs are waiting for it.\n\n1 = after every merge.", 100],
+  ["releaseMaxAgeH", "Or after (hours)", "hours", "When fewer PRs are waiting, the deploy still starts after this time, counted from the oldest merge.", 8760],
 ];
 const STAGES: [StageKey, string, string][] = [
   ["stageTodo", "To do", "Column for issues accepted by Triage that wait for the Developer."],
   ["stageProgress", "In progress", "Column for tasks the Developer is working on, fixes after review, and releases being prepared."],
-  ["stageReview", "In review", "Column for PRs in review or waiting for your merge, and for changes being tested on staging."],
+  ["stageReview", "In review", "Column for PRs in review or waiting to be merged, and for changes being tested on staging."],
   ["stageDone", "Done", "Column for finished tasks."],
 ];
-const EDITABLE = [...LIMITS, ...RELEASE, ...STAGES].map((x) => x[0]).concat(["stagingDeployCommand", "stagingUrl", "healthcheckUrl", "trustedAuthors", "label", "labelIssues", "labelPrs"] as any) as (keyof Automation)[];
+const EDITABLE = [...LIMITS, ...RELEASE, ...STAGES].map((x) => x[0]).concat(["stagingDeployCommand", "stagingUrl", "healthcheckUrl", "trustedAuthors", "label", "labelIssues", "labelPrs", "autoMerge", "mergeHold"] as any) as (keyof Automation)[];
 
 const Section = ({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) => (
   <section className="mt-4">
@@ -81,15 +81,12 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
     }
   };
   const close = () => (dirty ? setLeaving(true) : onClose());
-  const number = ([k, label, unit, tip, max]: (typeof LIMITS)[number]) => (
-    <SettingRow key={k} label={label} tip={tip}>
-      <span className="flex items-center gap-2 text-xs text-text-faint">
-        <input type="number" min={1} max={max} value={a![k] || ""} onChange={(e) => set({ [k]: Number(e.target.value) })} className="input !mt-0 !w-20 !py-1 text-right" />
-        <span className="w-20">{unit}</span>
-      </span>
-    </SettingRow>
+  const number = ([k, label, , tip, max]: (typeof LIMITS)[number]) => (
+    <Field key={k} label={label} tip={tip} className="mb-2">
+      <input type="number" min={1} max={max} value={a![k] || ""} onChange={(e) => set({ [k]: Number(e.target.value) })} className="input !py-1.5" />
+    </Field>
   );
-  const text = (k: "stagingDeployCommand" | "stagingUrl" | "healthcheckUrl" | "trustedAuthors", label: string, tip: string, placeholder: string) => (
+  const text = (k: "stagingDeployCommand" | "trustedAuthors", label: string, tip: string, placeholder: string) => (
     <SettingRow label={label} tip={tip}>
       <input value={a![k]} onChange={(e) => set({ [k]: e.target.value })} placeholder={placeholder} className="input !mt-0 !py-1 font-mono text-xs sm:!w-[26rem]" />
     </SettingRow>
@@ -182,19 +179,36 @@ export function AutomationModal({ projectId, stages, onClose, onChanged }: { pro
 
             <Section title="Limits">
               <div className="grid grid-cols-1 gap-x-3 pt-1 sm:grid-cols-3">
-                {LIMITS.map(([k, label, , tip, max]) => (
-                  <Field key={k} label={label} tip={tip} className="mb-2">
-                    <input type="number" min={1} max={max} value={a[k] || ""} onChange={(e) => set({ [k]: Number(e.target.value) })} className="input !py-1.5" />
-                  </Field>
-                ))}
+                {LIMITS.map(number)}
               </div>
             </Section>
 
-            <Section title="Staging" note={staging ? undefined : "optional — without it Release and Tester don't work, and issues are closed right after your merge"}>
+            <Section title="Merging" note={a.autoMerge ? undefined : "nothing is merged without you"}>
+              <div className="grid grid-cols-1 gap-x-3 pt-1 sm:grid-cols-3">
+                <Field label="Who merges the team's PRs" className="mb-2" tip={"me – the PR waits for you on GitHub\nthe team – KAO merges it into the main branch once every check passed and the Reviewer (and agents that must approve) accepted exactly this version. This also covers PRs already waiting.\n\nYour own PRs are never merged, and production is never deployed. To hold one PR, turn it back into a draft on GitHub."}>
+                  <select value={a.autoMerge} onChange={(e) => set({ autoMerge: e.target.value as Automation["autoMerge"] })} className="input !py-1.5">
+                    <option value="">me</option>
+                    <option value="squash">the team – squash</option>
+                    <option value="merge">the team – merge commit</option>
+                    <option value="rebase">the team – rebase</option>
+                  </select>
+                </Field>
+                <Field label="Leave these changes to me" className="mb-2 sm:col-span-2" tip={"A PR that touches any of these files always waits for your merge. Separate with commas.\n\ndeployment/ – a folder with this name anywhere\nDockerfile* – file names; * matches anything\nsrc/pay/*.ts – a path"}>
+                  <input value={a.mergeHold} disabled={!a.autoMerge} onChange={(e) => set({ mergeHold: e.target.value })} className="input !py-1.5 font-mono text-xs disabled:opacity-60" />
+                </Field>
+              </div>
+            </Section>
+
+            <Section title="Staging" note={staging ? undefined : "optional — without it Release and Tester don't work, and issues are closed right after the merge"}>
               {text("stagingDeployCommand", "Deploy command", "The command that puts a version on your test server. It runs in a folder with the code of that version.\n\nYou can use $KAO_VERSION (e.g. v1.2.0) and $KAO_SHA (the commit).", "./deploy-staging.sh")}
-              {text("stagingUrl", "Address", "Where the test version opens in a browser. The Tester checks the changes there.", "https://staging.example.com")}
-              {text("healthcheckUrl", "Health check", "Optional. An address that responds correctly when the app is up. After a deploy KAO waits for it before starting the Tester.", "https://staging.example.com/health")}
-              {RELEASE.map(number)}
+              <div className="grid grid-cols-2 gap-x-3 pt-1 sm:grid-cols-[2fr_2fr_1fr_1fr]">
+                {([["stagingUrl", "Address", "Where the test version opens in a browser. The Tester checks the changes there.", "https://staging.example.com"], ["healthcheckUrl", "Health check", "Optional. An address that responds correctly when the app is up. After a deploy KAO waits for it before starting the Tester.", "https://staging.example.com/health"]] as const).map(([k, label, tip, placeholder]) => (
+                  <Field key={k} label={label} tip={tip} className="mb-2">
+                    <input value={a[k]} onChange={(e) => set({ [k]: e.target.value })} placeholder={placeholder} title={a[k]} className="input !py-1.5 font-mono text-xs" />
+                  </Field>
+                ))}
+                {RELEASE.map(number)}
+              </div>
             </Section>
 
             <Section title="Board columns" note="where the team puts its tasks">

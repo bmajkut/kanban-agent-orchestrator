@@ -59,6 +59,7 @@
 - [x] 7.8 Dodać kreator własnego agenta z podpowiedzią dozwolonych wyników i liczbą agentów na wersję PR, przycisk „Uruchom” i usuwanie; weryfikacja: w przeglądarce utworzyć agenta Security blokującego PR i agenta tygodniowego
 - [x] 7.9 Dodać etykietę zespołu i własne etykiety agentów oraz przekazywanie pominiętych issues i PR; weryfikacja: testy `labels.test.ts` i okna w przeglądarce
 - [x] 7.10 Dodać pytania do agenta o wykonaną pracę; weryfikacja: testy `ask.test.ts` i pytanie do prawdziwego agenta o zamknięty task
+- [x] 7.11 Dodać opcjonalny samodzielny merge PR zespołu; weryfikacja: testy `merge.test.ts` i okno w przeglądarce
 
 ## 8. Weryfikacja całości i wdrożenie
 
