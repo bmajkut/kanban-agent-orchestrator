@@ -22,6 +22,13 @@ The tailnet (Tailscale) is the **only** security boundary. Therefore:
 - **NEVER** expose it outside the tailnet (no `tailscale funnel`, no port-forward, no public bind).
 - The only production entry point: `tailscale serve --bg --http=80 http://127.0.0.1:3001`.
 
+### Agent team
+- Code: `server/src/team/` (monitor, dispatcher, cycle rules), `server/src/agent/headlessRunner.ts`, `web/src/team/`. Tests: `npm test`.
+- **NEVER** add production deployments — those are the user's decisions.
+- Merging into the main branch (`team/merge.ts`) is off by default and only the user turns it on, per project. **NEVER** loosen its conditions: only the team's own PRs, all checks green, the exact reviewed commit, none of the held files.
+- **NEVER** extend trusted authors to strangers without isolating the agents (they run in YOLO mode on the system account).
+- The backend does all GitHub writes, and they must be idempotent (`kao:job` marker) because publishing may be retried.
+
 ## Configuration (env)
 - `PORT` (default 3001), `HOST` (dev `0.0.0.0`, prod `127.0.0.1`).
 - `AGENT_BOARD_DATA_DIR` (default `~/.agent-board`) — SQLite database directory.

@@ -1,219 +1,318 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { needsAttention, useSeen } from "../attention.ts";
-import { navigate } from "../router.ts";
 import { useStore } from "../store.ts";
-import { displayStatus, STATUS_LABEL } from "../status.ts";
-import type { Project, Stage, Task, Workspace } from "../types.ts";
-import { CleanupModal } from "./CleanupModal.tsx";
+import type { Project, Stage, Task, Workspace, RuntimeStatus } from "../types.ts";
+import { GithubLinks, StateBadge } from "../team/Decision.tsx";
+import { TeamColumn } from "../team/TeamColumn.tsx";
+import { isWaiting, teamApi, type Agent, type Automation } from "../team/teamApi.ts";
+import { DEFAULT_SORT, SORT_OPTIONS, sortTasks, useColumnSorts, type ColumnSort, type SortKey } from "../taskSort.ts";
+import { STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot, toast } from "../ui.tsx";
 import { NewTaskModal } from "./NewTaskModal.tsx";
-import { ProjectSettingsModal } from "./ProjectModals.tsx";
-import { SidebarButton } from "./Sidebar.tsx";
-import { BroomIcon, GearIcon, StatusDot, toast } from "./ui.tsx";
 import { useWorkspaceActions } from "./WorkspaceActions.tsx";
 
-const PRIO_BADGE: Record<string, string> = {
-  low: "bg-prio-low/15 text-prio-low",
-  high: "bg-prio-high/15 text-prio-high",
-  urgent: "bg-prio-urgent/15 text-prio-urgent",
-};
+// Most attention-worthy runtime status among a task's active workspaces (for the card chip).
+const STATUS_RANK: RuntimeStatus[] = ["waiting-for-input", "running", "idle", "exited"];
+function taskStatus(taskId: string, workspaces: Workspace[]): RuntimeStatus | null {
+  const own = workspaces.filter((w) => w.taskId === taskId);
+  for (const s of STATUS_RANK) if (own.some((w) => w.runtimeStatus === s)) return s;
+  return null;
+}
 
-export function Board({ project, onProjectChanged }: { project: Project; onProjectChanged: () => void }) {
-  const { workspaces, changes } = useStore();
-  const seen = useSeen();
-  const actions = useWorkspaceActions();
+// Kanban board of one project — full width now that navigation lives in the top bar.
+export function Board({
+  project,
+  search,
+  workspaces,
+  newTaskRequested,
+  onNewTaskHandled,
+  refreshKey,
+  onOpenTask,
+}: {
+  project: Project;
+  search: string;
+  workspaces: Workspace[];
+  newTaskRequested: boolean; // set by the top bar's "+ New task"
+  onNewTaskHandled: () => void;
+  refreshKey: number; // bumped when a task changes elsewhere (task panel)
+  onOpenTask: (taskId: string) => void;
+}) {
   const [stages, setStages] = useState<Stage[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [dragTask, setDragTask] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState<string | null>(null);
+  // where the dragged card would land: column + the card it goes before (null = end)
+  const [drop, setDrop] = useState<{ stageId: string; beforeId: string | null } | null>(null);
   const [newTaskStage, setNewTaskStage] = useState<string | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showCleanup, setShowCleanup] = useState(false);
+
+  const { sortFor, setSort } = useColumnSorts();
+  const isSorted = (stageId: string) => sortFor(stageId).key !== "position";
+
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [auto, setAuto] = useState<Automation | null>(null);
+  const busy = useRef(false); // dragging or saving a move — don't replace the tasks underneath
+  const { changes } = useStore();
+  const seen = useSeen();
+  const actions = useWorkspaceActions();
+
+  const loadTeam = async () => {
+    const [ag, au] = await Promise.all([teamApi.agents(project.id), teamApi.automation(project.id)]);
+    setAgents(ag);
+    setAuto(au);
+  };
 
   const load = async () => {
-    const [s, t] = await Promise.all([api.listStages(project.id), api.listTasks(project.id)]);
+    const s = await api.listStages(project.id);
     setStages(s);
-    setTasks(t);
+    setTasks(await api.listTasks(project.id));
     return s;
   };
   useEffect(() => {
-    load().catch(() => {});
-  }, [project.id, changes]);
+    if (!busy.current) load().catch(() => {});
+  }, [project.id, refreshKey, changes]);
 
-  const byTask = useMemo(() => {
-    const m = new Map<string, Workspace[]>();
-    for (const w of workspaces) m.set(w.taskId, [...(m.get(w.taskId) ?? []), w]);
-    return m;
-  }, [workspaces]);
+  // The agent team changes the board in the background.
+  useEffect(() => {
+    const poll = () => {
+      if (busy.current) return;
+      api.listTasks(project.id).then((ts) => !busy.current && setTasks(ts)).catch(() => {});
+      loadTeam().catch(() => {});
+    };
+    loadTeam().catch(() => {});
+    const t = setInterval(poll, 4000);
+    return () => clearInterval(t);
+  }, [project.id]);
 
-  const lastStage = stages[stages.length - 1];
+  useEffect(() => {
+    if (!newTaskRequested) return;
+    onNewTaskHandled();
+    (async () => {
+      const s = stages.length ? stages : await load();
+      setNewTaskStage(s[0]?.id ?? null);
+    })();
+  }, [newTaskRequested]);
 
-  const moveTask = async (taskId: string, stageId: string) => {
+  // Full (unfiltered) manual order of a column, top to bottom.
+  const columnIds = (list: Task[], stageId: string) =>
+    sortTasks(list.filter((t) => t.stageId === stageId), DEFAULT_SORT).map((t) => t.id);
+
+  // Put a task into a column at `index` of that column (without the task itself).
+  const moveTask = async (taskId: string, stageId: string, index: number) => {
     const task = tasks.find((t) => t.id === taskId);
-    if (!task || task.stageId === stageId) return;
-    setTasks((ts) => ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)));
+    busy.current = true;
+    setTasks((ts) => {
+      const ids = columnIds(ts, stageId).filter((id) => id !== taskId);
+      ids.splice(index, 0, taskId);
+      return ts.map((t) => (t.id === taskId ? { ...t, stageId } : t)).map((t) => (ids.includes(t.id) ? { ...t, position: ids.indexOf(t.id) } : t));
+    });
     try {
-      await api.updateTask(taskId, { stageId });
+      await api.moveTask(taskId, stageId, index);
     } catch (e: any) {
       toast(e.message);
+      return;
+    } finally {
+      busy.current = false;
+      load();
     }
-    load().catch(() => {});
-    const active = byTask.get(taskId) ?? [];
-    if (lastStage && stageId === lastStage.id && active.length) {
+    // Finishing a task (dropping it into the last column) offers to archive its workspaces.
+    const last = stages[stages.length - 1];
+    const active = workspaces.filter((w) => w.taskId === taskId);
+    if (task && last && stageId === last.id && task.stageId !== last.id && active.length) {
       actions.archiveMany(`"${task.title}" is done — archive its workspace${active.length > 1 ? "s" : ""}?`, active);
     }
   };
 
-  const openNewTask = async () => {
-    const s = stages.length ? stages : await load();
-    setNewTaskStage(s[0]?.id ?? null);
+  const dropAt = (taskId: string, stageId: string, beforeId: string | null) => {
+    // A sorted column decides the place itself: only a change of column counts.
+    if (isSorted(stageId) && tasks.find((t) => t.id === taskId)?.stageId === stageId) return;
+    const ids = columnIds(tasks, stageId).filter((id) => id !== taskId);
+    const at = beforeId ? ids.indexOf(beforeId) : -1;
+    moveTask(taskId, stageId, at === -1 ? ids.length : at);
   };
+
+  // Card under the pointer → insert before the first card whose middle is below it.
+  const beforeIdAt = (column: HTMLElement, stageId: string, y: number): string | null => {
+    if (isSorted(stageId)) return null;
+    for (const el of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
+      if (el.dataset.taskId === dragTask) continue;
+      const r = el.getBoundingClientRect();
+      if (y < r.top + r.height / 2) return el.dataset.taskId!;
+    }
+    return null;
+  };
+
+  // Alt+↑/↓ moves the focused card within its column, Alt+←/→ to the neighbouring column.
+  const onCardKey = (e: React.KeyboardEvent, t: Task) => {
+    if (!e.altKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    const ids = columnIds(tasks, t.stageId);
+    const i = ids.indexOf(t.id);
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      if (isSorted(t.stageId)) return;
+      const to = e.key === "ArrowUp" ? i - 1 : i + 1;
+      if (to < 0 || to >= ids.length) return;
+      moveTask(t.id, t.stageId, to);
+    } else {
+      const si = stages.findIndex((s) => s.id === t.stageId) + (e.key === "ArrowLeft" ? -1 : 1);
+      const target = stages[si];
+      if (!target) return;
+      const end = columnIds(tasks, target.id).length;
+      moveTask(t.id, target.id, isSorted(target.id) ? end : Math.min(i, end));
+    }
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-task-id="${t.id}"]`)?.focus());
+  };
+
+  const endDrag = () => {
+    setDragTask(null);
+    setDrop(null);
+  };
+
+  const q = search.trim().toLowerCase();
+  const matches = (t: Task) => !q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q);
 
   return (
     <>
-      <header className="flex items-center gap-2 border-b border-border bg-bg-elevated/60 px-3 py-3 sm:gap-3 sm:px-5">
-        <SidebarButton />
-        <h1 className="truncate text-base font-semibold tracking-tight">{project.name}</h1>
-        <button
-          onClick={() => setShowSettings(true)}
-          title="Project settings"
-          className="flex-shrink-0 rounded-md p-1.5 text-text-faint transition-colors hover:bg-bg-hover hover:text-text"
-        >
-          <GearIcon />
-        </button>
-        <button
-          onClick={() => setShowCleanup(true)}
-          title="Clean up finished workspaces and leftover branches"
-          className="flex-shrink-0 rounded-md p-1.5 text-text-faint transition-colors hover:bg-bg-hover hover:text-text"
-        >
-          <BroomIcon />
-        </button>
-        {project.hasRepo ? (
-          <>
-            <span className="ml-1 hidden truncate font-mono text-xs text-text-faint lg:inline">{project.repoPath}</span>
-            <span className="hidden flex-shrink-0 rounded-md bg-bg-panel px-2 py-0.5 font-mono text-xs text-text-muted sm:inline">
-              {project.baseFromRemote ? `origin/${project.defaultBranch}` : project.defaultBranch}
-            </span>
-          </>
-        ) : (
-          <span
-            className="hidden flex-shrink-0 rounded-md bg-bg-panel px-2 py-0.5 text-xs text-text-faint sm:inline"
-            title="Agents of this project work in plain folders — attach a repository in the project settings"
-          >
-            no repository
-          </span>
-        )}
-        {project.available === false && (
-          <span className="flex-shrink-0 rounded-md bg-status-exited/20 px-2 py-0.5 text-xs text-status-exited">repo unavailable</span>
-        )}
-        <button onClick={openNewTask} className="btn-primary ml-auto flex-shrink-0 px-3 shadow-sm sm:px-3.5">
-          + New task
-        </button>
-      </header>
-
-      <div className="flex flex-1 gap-3 overflow-x-auto p-4">
+      <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-3 sm:p-4">
+        <TeamColumn projectId={project.id} agents={agents} auto={auto} stages={stages} reload={() => void loadTeam()} onBoardChanged={() => void load()} />
         {stages.map((stage) => {
-          const colTasks = tasks.filter((t) => t.stageId === stage.id).sort((a, b) => a.position - b.position);
+          const sort = sortFor(stage.id);
+          const sorted = isSorted(stage.id);
+          const colTasks = sortTasks(tasks.filter((t) => t.stageId === stage.id && matches(t)), sort);
           return (
-            <div
+            <section
               key={stage.id}
+              aria-label={stage.name}
               onDragOver={(e) => {
+                if (!dragTask) return;
                 e.preventDefault();
-                setDragOver(stage.id);
+                e.dataTransfer.dropEffect = "move";
+                const beforeId = beforeIdAt(e.currentTarget, stage.id, e.clientY);
+                if (drop?.stageId !== stage.id || drop.beforeId !== beforeId) setDrop({ stageId: stage.id, beforeId });
               }}
-              onDragLeave={() => setDragOver((s) => (s === stage.id ? null : s))}
-              onDrop={() => {
-                if (dragTask) moveTask(dragTask, stage.id);
-                setDragTask(null);
-                setDragOver(null);
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop((d) => (d?.stageId === stage.id ? null : d));
               }}
-              className={`flex min-w-72 flex-1 flex-col rounded-xl border bg-bg-elevated transition-colors ${
-                dragOver === stage.id ? "border-accent ring-1 ring-accent/40" : "border-border"
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragTask) dropAt(dragTask, stage.id, beforeIdAt(e.currentTarget, stage.id, e.clientY));
+                endDrag();
+              }}
+              className={`flex min-w-[280px] flex-1 basis-0 flex-col rounded-xl border bg-bg-elevated transition-colors ${
+                drop?.stageId === stage.id ? "border-accent/60" : "border-border"
               }`}
             >
-              <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5">
+              <div className="flex items-center gap-2 px-3.5 pb-2 pt-3">
                 <span className="text-sm font-semibold text-text">{stage.name}</span>
-                <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-faint">{colTasks.length}</span>
+                <span className="rounded-md bg-bg-panel px-1.5 py-0.5 text-xs text-text-muted">{colTasks.length}</span>
+                <ColumnSortControl stageName={stage.name} sort={sort} onChange={(s) => setSort(stage.id, s)} />
               </div>
-              <button
-                onClick={() => setNewTaskStage(stage.id)}
-                className="mx-2 mb-2 rounded-lg border border-dashed border-border px-2 py-1.5 text-left text-sm text-text-faint transition-colors hover:border-border-strong hover:bg-bg-hover hover:text-text"
-              >
-                + Task
-              </button>
-              <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+              <div className="flex-1 space-y-2 overflow-y-auto px-2 pb-2 pt-1">
                 {colTasks.map((t) => {
-                  const wss = byTask.get(t.id) ?? [];
-                  const waiting = wss.some((w) => needsAttention(w, seen));
+                  const pm = prioMeta(t.priority);
+                  const st = taskStatus(t.id, workspaces);
+                  const waiting = isWaiting(t.autoState) || workspaces.some((w) => w.taskId === t.id && needsAttention(w, seen));
+                  // drop indicator: a line drawn above (or below the last) card, no layout shift
+                  const lineAbove = drop?.stageId === stage.id && drop.beforeId === t.id;
+                  const lineBelow = !sorted && drop?.stageId === stage.id && drop.beforeId === null && t.id === colTasks.filter((x) => x.id !== dragTask).at(-1)?.id;
                   return (
-                    <div
+                    <button
                       key={t.id}
+                      data-task-id={t.id}
                       draggable
-                      onDragStart={() => setDragTask(t.id)}
-                      onClick={() => navigate(`/tasks/${t.id}`)}
-                      className={`group cursor-pointer rounded-lg border bg-bg-panel p-3 transition-all hover:border-border-strong hover:bg-bg-hover ${
-                        waiting ? "border-status-waiting/60" : "border-border"
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", t.id);
+                        busy.current = true;
+                        setDragTask(t.id);
+                      }}
+                      onDragEnd={() => {
+                        busy.current = false;
+                        endDrag();
+                      }}
+                      onKeyDown={(e) => onCardKey(e, t)}
+                      onClick={() => onOpenTask(t.id)}
+                      aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
+                      className={`block w-full cursor-grab rounded-[10px] border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${waiting ? "border-status-waiting/60" : "border-border"} ${
+                        dragTask === t.id ? "opacity-40" : ""
+                      } ${
+                        lineAbove || lineBelow
+                          ? `relative before:pointer-events-none before:absolute before:inset-x-0 before:h-[3px] before:rounded-full before:bg-accent-hover ${lineAbove ? "before:-top-[6.5px]" : "before:-bottom-[6.5px]"}`
+                          : ""
                       }`}
                     >
-                      <div className="flex items-start gap-2">
-                        <div className="min-w-0 flex-1 text-sm leading-snug">{t.title}</div>
-                        {PRIO_BADGE[t.priority] && (
-                          <span className={`flex-shrink-0 rounded px-1.5 py-px text-[10px] font-medium uppercase ${PRIO_BADGE[t.priority]}`}>
-                            {t.priority}
+                      <div className="text-base leading-5 font-medium text-text">{t.title}</div>
+                      {t.description && <div className="mt-1 line-clamp-2 text-xs text-text-muted">{t.description}</div>}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                        <span className="flex items-center gap-1.5 text-xs text-text-muted">
+                          <span className={`h-[7px] w-[7px] rounded-sm ${pm.color}`} />
+                          {pm.label}
+                        </span>
+                        {st && (
+                          <span className={`flex items-center gap-1.5 text-xs ${STATUS_TEXT[st]}`}>
+                            <span className={`h-1.5 w-1.5 rounded-full ${statusDot(st)}`} />
+                            {STATUS_LABEL[st]}
                           </span>
                         )}
+                        {t.autoState && t.autoState !== "closed" && <StateBadge state={t.autoState} />}
+                        <GithubLinks t={t} />
                       </div>
-                      {t.description && <div className="mt-1 line-clamp-2 text-xs text-text-muted">{t.description}</div>}
-                      {wss.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {wss.map((w) => {
-                            const st = displayStatus(w);
-                            return (
-                              <button
-                                key={w.id}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigate(`/workspaces/${w.id}`);
-                                }}
-                                title={`${w.name} — ${STATUS_LABEL[st]}`}
-                                className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-bg px-1.5 py-0.5 text-[11px] text-text-muted hover:bg-bg-elevated hover:text-text"
-                              >
-                                <StatusDot status={st} pulse={st === "working"} />
-                                <span className="truncate">{w.name !== t.title ? w.name : STATUS_LABEL[st]}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                      {t.waitReason && t.autoState !== "closed" && <div className="mt-1.5 line-clamp-2 text-xs text-status-waiting">{t.waitReason}</div>}
+                    </button>
                   );
                 })}
+                {q && colTasks.length === 0 && <p className="px-2 py-2 text-xs text-text-faint">No matching tasks.</p>}
               </div>
-            </div>
+            </section>
           );
         })}
       </div>
 
-      {newTaskStage && <NewTaskModal project={project} stages={stages} defaultStageId={newTaskStage} onClose={() => setNewTaskStage(null)} />}
-
-      {showSettings && (
-        <ProjectSettingsModal
-          project={project}
-          onClose={() => setShowSettings(false)}
-          onChanged={() => {
-            setShowSettings(false);
-            onProjectChanged();
-            load().catch(() => {});
-          }}
-          onDeleted={() => {
-            setShowSettings(false);
-            onProjectChanged();
-            navigate("/");
-          }}
-        />
+      {newTaskStage && (
+        <NewTaskModal project={project} stages={stages} defaultStageId={newTaskStage} onClose={() => setNewTaskStage(null)} onCreated={() => void load()} />
       )}
-
-      {showCleanup && <CleanupModal project={project} onClose={() => setShowCleanup(false)} />}
     </>
+  );
+}
+
+function ColumnSortControl({
+  stageName,
+  sort,
+  onChange,
+}: {
+  stageName: string;
+  sort: ColumnSort;
+  onChange: (sort: ColumnSort) => void;
+}) {
+  const active = sort.key !== "position";
+  const dirLabel = sort.dir === "desc" ? "Descending" : "Ascending";
+  return (
+    <div className={`ml-auto flex flex-shrink-0 items-center gap-0.5 text-xs ${active ? "text-accent" : "text-text-muted"}`}>
+      <select
+        value={sort.key}
+        onChange={(e) => {
+          const key = e.target.value as SortKey;
+          // A new criterion starts descending: newest / most urgent on top.
+          onChange(key === "position" ? DEFAULT_SORT : { key, dir: "desc" });
+        }}
+        title="Sort column"
+        aria-label={`Sort column ${stageName}`}
+        className="cursor-pointer rounded-md bg-bg-elevated py-0.5 outline-none transition-colors hover:bg-bg-hover hover:text-text focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        {SORT_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value} className="bg-bg-panel text-text">
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {active && (
+        <button
+          onClick={() => onChange({ ...sort, dir: sort.dir === "desc" ? "asc" : "desc" })}
+          title={`${dirLabel} — click to reverse`}
+          aria-label={`${dirLabel} — reverse the order of column ${stageName}`}
+          className="rounded-md px-1 py-0.5 transition-colors hover:bg-bg-hover hover:text-text"
+        >
+          {sort.dir === "desc" ? "↓" : "↑"}
+        </button>
+      )}
+    </div>
   );
 }

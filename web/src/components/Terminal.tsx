@@ -9,14 +9,35 @@ export interface TerminalHandle {
   focus: () => void;
 }
 
-// Live agent terminal: WebSocket <-> PTY, with server-side buffer replay. Reconnects on its
-// own (server restart, network blip); connecting never starts an agent.
+// Live agent terminal: WebSocket <-> PTY, with server-side buffer replay. Binary frames carry the
+// terminal output, text frames JSON control messages (session state). Reconnects on its own
+// (server restart, network blip); connecting never starts an agent.
+//
+// `controlSize` (default true): this terminal fits its box and resizes the PTY to match.
+// With `controlSize={false}` (Monitor tiles that aren't the active one) it never resizes the
+// PTY — it renders at the session's own geometry (`ptySize`) and is scaled down to fit, so a
+// small tile can't squash the agent's TUI for the full-screen view.
+//
+// With `jobId` it shows a team agent's action log (read-only).
 export const Terminal = forwardRef<
   TerminalHandle,
-  { workspaceId: string; onState?: (s: SessionState) => void; onConnection?: (connected: boolean) => void }
->(function Terminal({ workspaceId, onState, onConnection }, ref) {
+  {
+    workspaceId?: string;
+    jobId?: string;
+    controlSize?: boolean;
+    ptySize?: { cols: number; rows: number } | null;
+    onFocus?: () => void;
+    onState?: (s: SessionState) => void;
+    onConnection?: (connected: boolean) => void;
+  }
+>(function Terminal({ workspaceId, jobId, controlSize = true, ptySize, onFocus, onState, onConnection }, ref) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLDivElement>(null);
   const handle = useRef<{ term: XTerm; send: (msg: object) => void } | null>(null);
+  const controlRef = useRef(controlSize);
+  const sizeRef = useRef(ptySize);
+  const layoutRef = useRef<() => void>(() => {});
+  sizeRef.current = ptySize;
   const cbs = useRef({ onState, onConnection });
   cbs.current = { onState, onConnection };
 
@@ -36,7 +57,7 @@ export const Terminal = forwardRef<
   );
 
   useEffect(() => {
-    if (!el.current) return;
+    if (!el.current || !boxRef.current) return;
     const term = new XTerm({
       fontFamily: "JetBrains Mono, monospace",
       fontSize: 13,
@@ -47,11 +68,6 @@ export const Terminal = forwardRef<
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el.current);
-    try {
-      fit.fit();
-    } catch {
-      /* not visible yet */
-    }
 
     let ws: WebSocket | null = null;
     let disposed = false;
@@ -60,11 +76,44 @@ export const Terminal = forwardRef<
     const send = (msg: object) => {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
+    const sendResize = () => send({ type: "resize", cols: term.cols, rows: term.rows });
     handle.current = { term, send };
+
+    // Lay out for the current mode: fit + resize the PTY, or mirror the PTY size and scale.
+    const layout = () => {
+      const inner = el.current;
+      const box = boxRef.current;
+      if (!inner || !box) return;
+      try {
+        if (controlRef.current) {
+          inner.style.transform = "";
+          inner.style.width = "100%";
+          inner.style.height = "100%";
+          fit.fit();
+          sendResize();
+        } else {
+          const size = sizeRef.current;
+          if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows);
+          const screen = inner.querySelector(".xterm-screen") as HTMLElement | null;
+          const w = screen?.offsetWidth || box.clientWidth;
+          const h = screen?.offsetHeight || box.clientHeight;
+          inner.style.width = `${w}px`;
+          inner.style.height = `${h}px`;
+          const scale = Math.min(1, box.clientWidth / w, box.clientHeight / h);
+          inner.style.transformOrigin = "top left";
+          inner.style.transform = `scale(${scale})`;
+        }
+      } catch {
+        /* not visible yet / renderer not ready */
+      }
+    };
+    layoutRef.current = layout;
+    layout();
 
     const connect = () => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      const sock = new WebSocket(`${proto}://${location.host}/ws?workspaceId=${encodeURIComponent(workspaceId)}`);
+      const query = jobId ? `jobId=${encodeURIComponent(jobId)}` : `workspaceId=${encodeURIComponent(workspaceId ?? "")}`;
+      const sock = new WebSocket(`${proto}://${location.host}/ws?${query}`);
       sock.binaryType = "arraybuffer";
       ws = sock;
       let fresh = true;
@@ -72,7 +121,7 @@ export const Terminal = forwardRef<
       sock.onopen = () => {
         retry = 0;
         cbs.current.onConnection?.(true);
-        send({ type: "resize", cols: term.cols, rows: term.rows });
+        if (controlRef.current) sendResize();
       };
       sock.onmessage = (e) => {
         // Every (re)connection replays the screen from scratch.
@@ -105,27 +154,32 @@ export const Terminal = forwardRef<
     connect();
 
     const dataSub = term.onData((data) => send({ type: "input", data }));
-    const onResize = () => {
-      try {
-        fit.fit();
-        send({ type: "resize", cols: term.cols, rows: term.rows });
-      } catch {
-        /* hidden */
-      }
-    };
-    const ro = new ResizeObserver(onResize);
-    ro.observe(el.current);
+    const ro = new ResizeObserver(() => layout());
+    ro.observe(boxRef.current);
+    window.addEventListener("resize", layout);
 
     return () => {
       disposed = true;
       clearTimeout(retryTimer);
       ro.disconnect();
+      window.removeEventListener("resize", layout);
       dataSub.dispose();
       ws?.close();
       term.dispose();
       handle.current = null;
     };
-  }, [workspaceId]);
+  }, [workspaceId, jobId]);
 
-  return <div ref={el} className="h-full w-full overflow-hidden bg-bg p-1" />;
+  // Switching mode (tile became / stopped being the active one) or the PTY size changed.
+  useEffect(() => {
+    controlRef.current = controlSize;
+    layoutRef.current();
+    if (controlSize) handle.current?.term.focus();
+  }, [controlSize, ptySize?.cols, ptySize?.rows]);
+
+  return (
+    <div ref={boxRef} className="h-full w-full overflow-hidden bg-bg p-1" onMouseDown={onFocus}>
+      <div ref={el} className="h-full w-full" />
+    </div>
+  );
 });

@@ -1,6 +1,8 @@
 # Deployment — agent-board behind Tailscale (pm2, port 80)
 
-agent-board runs as a **pm2** service, listening only on `127.0.0.1:3001`, while **Tailscale Serve** exposes it as port **80 on the tailnet**. One process serves the frontend + `/api` + `/ws`.
+agent-board runs as a **pm2** service, listening only on `127.0.0.1:3001`, while port **80 on the tailnet** is exposed via a **Tailscale Service** (`svc:kao`, reachable at `http://kao.pancake-opah.ts.net/`). One process serves the frontend + `/api` + `/ws`.
+
+> On this server (`vps`), tailnet traffic goes through **Tailscale Services** (VIP), the same way vibe-kanban does (`svc:vps-vibekanban`) — not a plain `tailscale serve` on the hostname. Each new service-host requires **one-time approval in the admin console** (Tailscale → Services → kao → approve host `vps`).
 
 > ⚠️ **Security.** The application has **no authorization** and runs the agent in YOLO mode
 > (`--dangerously-skip-permissions`). The tailnet is the **only** security boundary.
@@ -31,6 +33,7 @@ Frontend and backend are a **single origin** — hiding this one process behind 
 - Toolchain to compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
   (e.g. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
 - `git` (with worktree support) and `claude` (Claude Code CLI) — workspaces start the agent
+- For the agent team: `gh` logged in on the account that runs pm2 (`gh auth status`) and a working `git push` to `origin`
 - Project repositories must already exist on the server at the paths you point the app to (`repo_path`) — or a project can have no repository at all (its workspaces are plain folders)
 
 ## First run (bootstrap)
@@ -43,15 +46,20 @@ npm run build           # frontend → server/public
 pm2 start ecosystem.config.cjs
 pm2 save               # persists the process list
 pm2 startup            # prints a systemd command to paste — run it (autostart on reboot)
+                       # (on this server the pm2-vibe systemd unit is already enabled — `pm2 save` is enough)
 
-tailscale serve --bg --http=80 http://127.0.0.1:3001
+# Wystawienie jako Tailscale Service na porcie 80:
+tailscale serve --service=svc:kao --http=80 http://127.0.0.1:3001
+# ↑ konfiguruje proxy i rozgłasza host jako proxy usługi svc:kao.
+#   Następnie ZATWIERDŹ host w panelu admina: Tailscale → Services → kao → approve host `vps`.
 ```
 
 Verify:
 ```bash
-curl -s http://127.0.0.1:3001/health           # {"ok":true}
-tailscale serve status                           # port 80 → 127.0.0.1:3001 mapping
-# from another device on the tailnet: http://<machine-name>/  and open a task's terminal
+curl -s http://127.0.0.1:3001/health           # {"ok":true}  (locally)
+tailscale serve status                           # svc:kao :80 → 127.0.0.1:3001 mapping
+curl -s http://kao.pancake-opah.ts.net/health   # {"ok":true}  (via tailnet, AFTER host approval)
+# from another device on the tailnet: http://kao.pancake-opah.ts.net/  and open a task's terminal
 ```
 
 ## Updating (after git pull)
@@ -66,6 +74,13 @@ history live in SQLite — after the restart, each workspace offers **Resume con
 (agents never start by themselves). On startup the server also trims old terminal history,
 compacts the database when it has a lot of free space, and (on Windows) kills agent processes
 orphaned by a crash.
+
+## Agent team
+
+- Before the first deployment of a version with the agent team, back up the database: `sqlite3 ~/.agent-board/agent-board.db ".backup $HOME/agent-board-backup.db"`. Schema changes are additive and automation is off by default.
+- Restarting while agents work is safe: interrupted actions go back to the queue and resume their session. The exception is a staging deployment in progress — it is not retried and waits for the user's decision.
+- Only one process runs the team on a given database. `npm run dev` next to pm2 shows "run by another KAO process".
+- Troubleshooting: `pm2 logs agent-board | grep team`, the sync status in the "Automation" dialog, runs in the agent's history.
 
 ## Spike: WebSocket through Tailscale Serve
 
@@ -94,8 +109,9 @@ passes the upgrade through:
 ## Rollback
 
 ```bash
-pm2 delete agent-board
-tailscale serve --http=80 off        # or: tailscale serve reset
+pm2 delete agent-board && pm2 save
+tailscale serve --service=svc:kao --http=80 off   # turn off the service proxy
+tailscale serve clear svc:kao                      # remove all svc:kao configuration
 ```
 
 ## Operating it via Claude

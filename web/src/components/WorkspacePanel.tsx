@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { markSeen, setViewing } from "../attention.ts";
 import { onStatusEvent } from "../store.ts";
-import { AGENT_LABELS, ago, agoText, displayStatus, STATUS_LABEL } from "../status.ts";
+import { ago, agoText, displayStatus, STATUS_LABEL } from "../status.ts";
 import type { SessionState, Workspace, WorkspaceInfo } from "../types.ts";
+import { agentLabel, BranchIcon, CopyIcon, ExternalIcon, StatusDot, toast } from "../ui.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { DiffView } from "./DiffView.tsx";
 import { Terminal, type TerminalHandle } from "./Terminal.tsx";
-import { BranchIcon, CopyIcon, ExternalIcon, StatusDot, Tab, toast } from "./ui.tsx";
 import { useWorkspaceActions } from "./WorkspaceActions.tsx";
 
 // Ready-made messages for recurring steps. They're put into the prompt box (not sent) so they
@@ -56,12 +56,12 @@ const copy = (text: string) =>
     () => toast("Couldn't copy — the clipboard needs HTTPS or localhost"),
   );
 
-// One workspace: status strip, terminal (+ what to do when no agent is running), prompt box
-// with quick prompts, and the diff. Used by the task page and the workspace page alike.
-export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace; header?: React.ReactNode }) {
+// One workspace on the task screen: status strip, terminal (+ what to do when no agent is
+// running), prompt box with quick prompts, and the diff. The Terminal/Diff switch lives in the
+// task screen's bar; the terminal stays connected while the diff is shown.
+export function WorkspacePanel({ workspace: w, tab, onTab }: { workspace: Workspace; tab: "terminal" | "diff"; onTab: (tab: "terminal" | "diff") => void }) {
   const actions = useWorkspaceActions();
   const termRef = useRef<TerminalHandle>(null);
-  const [tab, setTab] = useState<"terminal" | "diff">("terminal");
   const [session, setSession] = useState<SessionState | null>(null);
   const [connected, setConnected] = useState(true);
   const [info, setInfo] = useState<WorkspaceInfo | null>(null);
@@ -74,6 +74,7 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
 
   const archived = w.status === "archived";
   const isGit = w.kind !== "scratch";
+  const view = isGit ? tab : "terminal";
   const live = session ? session.live : !!w.live;
   const status = displayStatus({ status: w.status, live, runtimeStatus: w.runtimeStatus });
   const base = info?.baseRef || w.baseBranch;
@@ -91,7 +92,6 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
   useEffect(() => {
     setInfo(null);
     setSession(null);
-    setTab("terminal");
     setPrompt("");
     loadInfo(true);
     const t = setInterval(() => loadInfo(), 60_000);
@@ -145,27 +145,13 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
     if (!text || !live) return;
     termRef.current?.submit(text);
     setPrompt("");
-    setTab("terminal");
+    if (view !== "terminal") onTab("terminal");
   };
 
   const statusAt = live || !session ? w.runtimeStatusAt : session.runtimeStatusAt ?? w.runtimeStatusAt;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">{header}</div>
-        <div className="flex flex-shrink-0 items-center gap-1">
-          <Tab active={tab === "terminal"} onClick={() => setTab("terminal")}>
-            Terminal
-          </Tab>
-          {isGit && (
-            <Tab active={tab === "diff"} onClick={() => setTab("diff")}>
-              Diff{info && info.files > 0 ? ` (${info.files})` : ""}
-            </Tab>
-          )}
-        </div>
-      </div>
-
       {/* status strip */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-bg-panel/40 px-3 py-1.5 text-xs">
         <span className="flex items-center gap-1.5">
@@ -173,7 +159,7 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
           <span className="text-text">{STATUS_LABEL[status]}</span>
           {statusAt && <span className="text-text-faint">· {ago(statusAt)}</span>}
         </span>
-        <span className="text-text-muted">{AGENT_LABELS[w.agentType] || w.agentType}</span>
+        <span className="text-text-muted">{agentLabel(w.agentType)}</span>
         {live && (session?.tokens || w.tokens) && (
           <span className="text-text-faint" title="As reported by the agent's own status line">
             {session?.tokens || w.tokens} tokens
@@ -185,16 +171,15 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
             title="Copy branch name"
             className="group flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 font-mono text-text-muted hover:bg-bg-hover hover:text-text"
           >
-            <BranchIcon />
-            <span className="truncate">
-              {(info?.detached ?? w.detached) ? `detached @ ${info?.branch || w.branch}` : info?.branch || w.branch}
-            </span>
+            <BranchIcon className="flex-shrink-0 text-accent" />
+            <span className="truncate">{(info?.detached ?? w.detached) ? `detached @ ${info?.branch || w.branch}` : info?.branch || w.branch}</span>
             <span className="text-text-faint">→ {base}</span>
             <span className="hover-reveal">
               <CopyIcon />
             </span>
           </button>
         )}
+        {!isGit && <span className="text-text-faint">no git — a plain folder</span>}
         {isGit && info && (
           <span className="font-mono text-text-muted" title={`Commits ahead of / behind ${base}`}>
             ↑{info.ahead} ↓{info.behind}
@@ -202,7 +187,9 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
         )}
         {isGit && info && info.files > 0 && (
           <span className="font-mono" title="Changes since the work started (committed + uncommitted)">
-            <span className="text-text-muted">{info.files} file{info.files === 1 ? "" : "s"}</span>{" "}
+            <span className="text-text-muted">
+              {info.files} file{info.files === 1 ? "" : "s"}
+            </span>{" "}
             <span className="text-status-running">+{info.additions}</span> <span className="text-status-exited">−{info.deletions}</span>
           </span>
         )}
@@ -236,10 +223,10 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
       </div>
 
       <div className="relative min-h-0 flex-1">
-        <div className={`absolute inset-0 ${tab === "terminal" ? "" : "invisible"}`}>
+        <div className={`absolute inset-0 ${view === "terminal" ? "" : "invisible"}`}>
           <Terminal ref={termRef} workspaceId={w.id} onState={setSession} onConnection={setConnected} />
         </div>
-        {tab === "diff" && isGit && (
+        {view === "diff" && (
           <div className="absolute inset-0 overflow-hidden bg-bg">
             {archived ? (
               <div className="p-8 text-center text-text-muted">The worktree is archived — resume it to see its diff.</div>
@@ -248,10 +235,10 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
             )}
           </div>
         )}
-        {!connected && tab === "terminal" && (
+        {!connected && view === "terminal" && (
           <div className="absolute right-3 top-2 rounded-md bg-status-waiting/20 px-2 py-1 text-xs text-status-waiting">Reconnecting…</div>
         )}
-        {tab === "terminal" && (archived || (session && !session.live)) && (
+        {view === "terminal" && (archived || (session && !session.live)) && (
           <div className="absolute inset-x-0 bottom-0 border-t border-border bg-bg-elevated/95 px-4 py-3 backdrop-blur-sm">
             {archived ? (
               <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -280,11 +267,7 @@ export function WorkspacePanel({ workspace: w, header }: { workspace: Workspace;
                 </div>
                 {session!.hasRun ? (
                   <>
-                    <button
-                      className="btn-secondary"
-                      onClick={() => start({ fresh: true })}
-                      title="A new conversation that starts again from the task description"
-                    >
+                    <button className="btn-secondary" onClick={() => start({ fresh: true })} title="A new conversation that starts again from the task description">
                       Start over
                     </button>
                     <button className="btn-primary" onClick={() => start()}>

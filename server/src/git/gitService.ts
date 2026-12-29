@@ -6,7 +6,7 @@ import { WORKTREES_SUBDIR } from "../config.ts";
 
 const execFileAsync = promisify(execFile);
 
-async function git(cwd: string, args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
+export async function git(cwd: string, args: string[], opts: { timeoutMs?: number } = {}): Promise<string> {
   const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
     maxBuffer: 64 * 1024 * 1024,
     // Under pm2 (fork mode, no attached console) each git.exe would otherwise pop a fresh
@@ -241,6 +241,33 @@ export async function worktreeAddNew(
   await git(repoPath, ["worktree", "add", "--no-track", "-b", branch, worktreePath, baseBranch]);
 }
 
+// Worktree na nowej gałęzi od wskazanego commita/refa, bez śledzenia zdalnej gałęzi.
+export async function worktreeAddAt(repoPath: string, worktreePath: string, branch: string, ref: string): Promise<void> {
+  await git(repoPath, ["worktree", "add", "--no-track", "-b", branch, worktreePath, ref]);
+}
+
+// A worktree without a branch of its own (reviews, read-only investigation, team actions
+// without a task such as triage).
+export async function worktreeAddDetached(repoPath: string, worktreePath: string, ref: string): Promise<void> {
+  await git(repoPath, ["worktree", "add", "--detach", worktreePath, ref]);
+}
+
+export async function fetchOrigin(repoPath: string, ...refs: string[]): Promise<void> {
+  await git(repoPath, ["fetch", "--quiet", "--tags", "origin", ...refs]);
+}
+
+export async function revParse(cwd: string, ref: string): Promise<string> {
+  return (await git(cwd, ["rev-parse", "--verify", `${ref}^{commit}`])).trim();
+}
+
+export async function isDirty(cwd: string): Promise<boolean> {
+  return (await git(cwd, ["status", "--porcelain"])).trim() !== "";
+}
+
+export async function commitsAhead(cwd: string, base: string): Promise<number> {
+  return Number((await git(cwd, ["rev-list", "--count", `${base}..HEAD`])).trim());
+}
+
 // Recreates the worktree on an EXISTING branch (resume after archiving — same path!).
 export async function worktreeAddExisting(
   repoPath: string,
@@ -258,11 +285,6 @@ export async function worktreeAddTracking(
   remoteRef: string,
 ): Promise<void> {
   await git(repoPath, ["worktree", "add", "--track", "-b", localBranch, worktreePath, remoteRef]);
-}
-
-// A worktree without a branch of its own (reviews, read-only investigation).
-export async function worktreeAddDetached(repoPath: string, worktreePath: string, ref: string): Promise<void> {
-  await git(repoPath, ["worktree", "add", "--detach", worktreePath, ref]);
 }
 
 // Returns the path of an existing worktree for the given branch (or null). Lets callers adopt
@@ -326,14 +348,6 @@ export function readWorktreeHead(worktreePath: string): { branch: string | null;
 
 export async function headCommit(worktreePath: string): Promise<string> {
   return (await git(worktreePath, ["rev-parse", "HEAD"])).trim();
-}
-
-export async function isDirty(worktreePath: string): Promise<boolean> {
-  try {
-    return (await git(worktreePath, ["status", "--porcelain"])).trim().length > 0;
-  } catch {
-    return false;
-  }
 }
 
 export async function uncommittedCount(worktreePath: string): Promise<number> {

@@ -60,7 +60,7 @@ export async function scanProject(projectId: string): Promise<CleanupScan> {
   for (const wt of worktrees) {
     if (!isInside(wt.path, wtRoot)) continue;
     if (wsRows.some((w) => w.worktreePath && w.status === "active" && samePath(w.worktreePath, wt.path))) continue;
-    orphanWorktrees.push({ path: wt.path, branch: wt.branch || null, dirty: await gitSvc.isDirty(wt.path) });
+    orphanWorktrees.push({ path: wt.path, branch: wt.branch || null, dirty: await gitSvc.isDirty(wt.path).catch(() => true) });
   }
 
   // Branches named like the ones created for this project's tasks/workspaces (optional branch

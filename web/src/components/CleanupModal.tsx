@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api.ts";
 import { notifyChanged } from "../store.ts";
 import type { CleanupResult, CleanupScan, Project } from "../types.ts";
-import { ErrorBox, Modal } from "./ui.tsx";
+import { Btn, ErrorBox, Modal } from "../ui.tsx";
 
 type Selection = { archive: Set<string>; worktrees: Set<string>; branches: Set<string> };
 
@@ -67,7 +67,24 @@ export function CleanupModal({ project, onClose }: { project: Project; onClose: 
   const succeeded = (results?.length ?? 0) - failed.length;
 
   return (
-    <Modal title={`Clean up ${project.name}`} onClose={onClose} onSubmit={apply} wide>
+    <Modal
+      title={`Clean up ${project.name}`}
+      size="wide"
+      onClose={() => !busy && onClose()}
+      onSubmit={apply}
+      footer={
+        <>
+          <Btn className="ml-auto" onClick={onClose}>
+            Close
+          </Btn>
+          {scan && !nothing && (
+            <Btn kind="primary" onClick={apply} disabled={!count || busy} title="Ctrl+Enter">
+              {busy ? "Cleaning up…" : `Clean up selected (${count})`}
+            </Btn>
+          )}
+        </>
+      }
+    >
       {!scan && !error && <p className="mb-4 text-sm text-text-muted">Looking for leftovers…</p>}
       {nothing && <p className="mb-4 text-sm text-text-muted">Nothing to clean up.</p>}
 
@@ -135,16 +152,6 @@ export function CleanupModal({ project, onClose }: { project: Project; onClose: 
       )}
 
       <ErrorBox error={error} />
-      <div className="mt-1 flex justify-end gap-2">
-        <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-          Close
-        </button>
-        {scan && !nothing && (
-          <button onClick={apply} disabled={!count || busy} className="btn-primary">
-            {busy ? "Cleaning up…" : `Clean up selected (${count})`}
-          </button>
-        )}
-      </div>
     </Modal>
   );
 }

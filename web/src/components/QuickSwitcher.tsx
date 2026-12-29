@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../api.ts";
 import { needsAttention, useSeen } from "../attention.ts";
 import { useStore } from "../store.ts";
 import { displayStatus, fuzzyMatch, type DisplayStatus } from "../status.ts";
 import type { Project, TaskSummary } from "../types.ts";
-import { SearchIcon, StatusDot, useModalKeys } from "./ui.tsx";
+import { SearchIcon, StatusDot } from "../ui.tsx";
 
 interface Item {
   key: string;
@@ -24,7 +25,6 @@ export function QuickSwitcher({ projects, onClose, onNavigate }: { projects: Pro
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
-  useModalKeys(onClose);
 
   useEffect(() => {
     api.listAllTasks().then(setTasks, () => {});
@@ -35,7 +35,7 @@ export function QuickSwitcher({ projects, onClose, onNavigate }: { projects: Pro
       ...workspaces.map<Item>((w) => ({
         key: `w:${w.id}`,
         kind: "workspace",
-        label: w.name,
+        label: w.taskTitle && w.taskTitle !== w.name ? `${w.taskTitle} · ${w.name}` : w.name,
         detail: [w.projectName, w.kind !== "scratch" ? w.branch : null].filter(Boolean).join(" · "),
         path: `/workspaces/${w.id}`,
         status: displayStatus(w),
@@ -73,19 +73,25 @@ export function QuickSwitcher({ projects, onClose, onNavigate }: { projects: Pro
     onNavigate(item.path);
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-3 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
-      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-bg-elevated shadow-2xl" onClick={(e) => e.stopPropagation()}>
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/60 p-3 pt-[12vh] backdrop-blur-sm" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label="Jump to"
+        className="w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-bg-elevated shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center gap-2 border-b border-border px-4">
-          <span className="text-text-faint">
-            <SearchIcon />
-          </span>
+          <SearchIcon className="text-text-faint" />
           <input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                onClose();
+              } else if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setIndex((i) => Math.min(items.length - 1, i + 1));
               } else if (e.key === "ArrowUp") {
@@ -97,13 +103,17 @@ export function QuickSwitcher({ projects, onClose, onNavigate }: { projects: Pro
               }
             }}
             placeholder="Jump to a workspace, task or project…"
+            aria-label="Jump to a workspace, task or project"
             className="w-full bg-transparent py-3.5 text-sm text-text outline-none placeholder:text-text-faint"
           />
+          <kbd className="flex-shrink-0 rounded border border-border-strong px-1.5 text-[11px] text-text-faint">Ctrl K</kbd>
         </div>
-        <div ref={listRef} className="max-h-[50vh] overflow-y-auto p-1.5">
+        <div ref={listRef} role="listbox" className="max-h-[50vh] overflow-y-auto p-1.5">
           {items.map((item, i) => (
             <button
               key={item.key}
+              role="option"
+              aria-selected={i === index}
               data-index={i}
               onMouseMove={() => setIndex(i)}
               onClick={() => open(item)}
@@ -122,6 +132,7 @@ export function QuickSwitcher({ projects, onClose, onNavigate }: { projects: Pro
           {items.length === 0 && <div className="px-3 py-6 text-center text-sm text-text-muted">No matches.</div>}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

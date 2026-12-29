@@ -3,9 +3,9 @@ import { api } from "../api.ts";
 import { notifyChanged } from "../store.ts";
 import type { Project, Stage } from "../types.ts";
 import { useAgentTypes } from "../useAgentTypes.ts";
+import { Btn, ErrorBox, Field, Modal, ModalActions, Segmented } from "../ui.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { DirectoryBrowser } from "./DirectoryBrowser.tsx";
-import { ErrorBox, Field, Modal, ModalActions, Segmented } from "./ui.tsx";
 
 export function isRepoUrl(input: string): boolean {
   const s = input.trim();
@@ -39,7 +39,7 @@ function AgentSelect({ value, onChange }: { value: string; onChange: (v: string)
   );
 }
 
-function RepoInput({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function RepoInput({ value, onChange, autoFocus, placeholder }: { value: string; onChange: (v: string) => void; autoFocus?: boolean; placeholder?: string }) {
   const [browse, setBrowse] = useState(false);
   return (
     <>
@@ -47,8 +47,9 @@ function RepoInput({ value, onChange }: { value: string; onChange: (v: string) =
         <input
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          autoFocus={autoFocus}
           className="input mt-0 font-mono"
-          placeholder="leave empty, or paste a path / git URL"
+          placeholder={placeholder ?? "leave empty, or paste a path / git URL"}
         />
         <button type="button" onClick={() => setBrowse(true)} className="btn-secondary mt-0 flex-shrink-0">
           Browse…
@@ -95,12 +96,15 @@ function GitOptions({
   );
 }
 
+// `clone` = opened from "Clone from git URL" — same form, just framed around pasting a URL.
 export function NewProjectModal({
   defaultAgent = "claude",
+  clone = false,
   onClose,
   onCreated,
 }: {
   defaultAgent?: string;
+  clone?: boolean;
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
@@ -115,7 +119,7 @@ export function NewProjectModal({
   const [busy, setBusy] = useState<string | null>(null);
 
   const cloning = isRepoUrl(repo);
-  const valid = !!name.trim() && (kind === "none" || cloning || !!defaultBranch.trim());
+  const valid = !!name.trim() && (kind === "none" || cloning || !!defaultBranch.trim()) && (!clone || cloning);
 
   const submit = async () => {
     if (!valid || busy) return;
@@ -143,34 +147,48 @@ export function NewProjectModal({
   };
 
   return (
-    <Modal onClose={onClose} onSubmit={submit} title="New project">
-      <Segmented
-        value={kind}
-        onChange={setKind}
-        options={[
-          { value: "git", label: "Git repository" },
-          { value: "none", label: "No repository", title: "Agents work in plain folders — for tasks that don't touch code" },
-        ]}
-      />
+    <Modal
+      onClose={() => !busy && onClose()}
+      onSubmit={submit}
+      title={clone ? "Clone from git URL" : "New project"}
+      footer={<ModalActions onClose={onClose} onSubmit={submit} disabled={!valid || !!busy} label={busy ?? (clone ? "Clone" : "Create")} />}
+    >
+      {!clone && (
+        <Segmented
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "git", label: "Git repository" },
+            { value: "none", label: "No repository", title: "Agents work in plain folders — for tasks that don't touch code" },
+          ]}
+        />
+      )}
       <Field label="Name" required>
-        <input autoFocus value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="My project" />
+        <input autoFocus={!clone} value={name} onChange={(e) => setName(e.target.value)} className="input" placeholder="My project" />
       </Field>
       {kind === "git" ? (
         <>
           <Field
-            label="Repository path or URL"
-            hint="A local repository, a folder to turn into one, a git URL to clone — or leave empty to create a new repository."
+            label={clone ? "Git URL" : "Repository path or URL"}
+            hint={
+              clone
+                ? "https:// or git@… — cloned into the projects directory."
+                : "A local repository, a folder to turn into one, a git URL to clone — or leave empty to create a new repository."
+            }
+            required={clone}
           >
-            <RepoInput value={repo} onChange={setRepo} />
+            <RepoInput value={repo} onChange={setRepo} autoFocus={clone} placeholder={clone ? "https://github.com/user/repo.git or git@…" : undefined} />
           </Field>
-          <Field label="Base branch" hint={cloning ? "Taken from the cloned repository." : "The branch new work starts from."} required={!cloning}>
-            <input
-              value={defaultBranch}
-              onChange={(e) => setDefaultBranch(e.target.value)}
-              disabled={cloning}
-              className="input font-mono disabled:cursor-not-allowed disabled:opacity-50"
-            />
-          </Field>
+          {!clone && (
+            <Field label="Base branch" hint={cloning ? "Taken from the cloned repository." : "The branch new work starts from."} required={!cloning}>
+              <input
+                value={defaultBranch}
+                onChange={(e) => setDefaultBranch(e.target.value)}
+                disabled={cloning}
+                className="input font-mono disabled:cursor-not-allowed disabled:opacity-50"
+              />
+            </Field>
+          )}
           <GitOptions prefix={prefix} setPrefix={setPrefix} fromRemote={fromRemote} setFromRemote={setFromRemote} />
         </>
       ) : (
@@ -183,7 +201,6 @@ export function NewProjectModal({
         <AgentSelect value={agent} onChange={setAgent} />
       </Field>
       <ErrorBox error={error} />
-      <ModalActions onClose={onClose} onSubmit={submit} disabled={!valid || !!busy} label={busy ?? "Create"} />
     </Modal>
   );
 }
@@ -247,7 +264,20 @@ export function ProjectSettingsModal({
 
   return (
     <>
-      <Modal onClose={onClose} onSubmit={save} title="Project settings" wide>
+      <Modal
+        onClose={() => !busy && onClose()}
+        onSubmit={save}
+        title="Project settings"
+        size="wide"
+        footer={
+          <>
+            <Btn kind="danger" onClick={() => setConfirmDelete(true)} disabled={!!busy}>
+              Delete project
+            </Btn>
+            <ModalActions onClose={onClose} onSubmit={save} disabled={!!busy || !name.trim()} label={busy ?? "Save"} />
+          </>
+        }
+      >
         <div className="grid gap-x-3 sm:grid-cols-2">
           <Field label="Name">
             <input value={name} onChange={(e) => setName(e.target.value)} className="input" />
@@ -302,23 +332,6 @@ export function ProjectSettingsModal({
         <StageEditor projectId={project.id} />
 
         <ErrorBox error={error} />
-        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-          <button
-            onClick={() => setConfirmDelete(true)}
-            disabled={!!busy}
-            className="rounded-lg border border-status-exited/40 px-3 py-2 text-sm text-status-exited transition-colors hover:bg-status-exited/10 disabled:opacity-50"
-          >
-            Delete project
-          </button>
-          <div className="flex gap-2">
-            <button onClick={onClose} className="rounded-lg px-3 py-2 text-sm text-text-muted hover:bg-bg-hover">
-              Cancel
-            </button>
-            <button onClick={save} disabled={!!busy || !name.trim()} className="btn-primary">
-              {busy ?? "Save"}
-            </button>
-          </div>
-        </div>
       </Modal>
       {confirmDelete && (
         <ConfirmDialog

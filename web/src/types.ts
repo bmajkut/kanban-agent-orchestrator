@@ -29,6 +29,18 @@ export interface Task {
   priority: Priority;
   position: number;
   createdAt: number;
+  updatedAt: number;
+  // agent team cycle (absent = manual task)
+  autoState?: string | null;
+  autoKind?: string | null;
+  waitReason?: string | null;
+  issueNumber?: number | null;
+  issueUrl?: string | null;
+  prNumber?: number | null;
+  prUrl?: string | null;
+  rounds?: number;
+  ownerAgentId?: string | null;
+  autoData?: Record<string, any> | null;
 }
 
 // Every task across projects — for the quick switcher.
@@ -64,6 +76,9 @@ export interface Workspace {
   live?: boolean;
   tokens?: string | null;
   detached?: boolean;
+  agentId?: string | null; // set = a team agent's workspace (a read-only preview until taken over)
+  takenOver?: boolean;
+  ptySize?: { cols: number; rows: number } | null; // current PTY geometry while the session is alive
   taskTitle?: string; // attached by the global workspace list API
   projectId?: string; // attached by the global workspace list API
   projectName?: string; // attached by the global workspace list API

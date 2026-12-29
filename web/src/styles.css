@@ -28,6 +28,10 @@ html, body, #root {
   margin: 0;
 }
 
+html {
+  color-scheme: dark;
+}
+
 body {
   background: theme("colors.bg.DEFAULT");
   color: theme("colors.text.DEFAULT");

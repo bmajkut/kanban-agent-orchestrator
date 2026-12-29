@@ -25,16 +25,6 @@ export const STATUS_DOT: Record<DisplayStatus, string> = {
   archived: "bg-status-idle/50",
 };
 
-export const AGENT_LABELS: Record<string, string> = {
-  claude: "Claude Code",
-  cursor: "Cursor",
-  codex: "Codex",
-  gemini: "Gemini CLI",
-  aider: "Aider",
-  opencode: "OpenCode",
-  copilot: "GitHub Copilot CLI",
-};
-
 // "now", "5m", "3h", "2d" since a unix timestamp (seconds).
 export function ago(unixSec: number | null | undefined): string {
   if (!unixSec) return "";

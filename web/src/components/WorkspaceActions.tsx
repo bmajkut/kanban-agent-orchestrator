@@ -2,11 +2,11 @@ import { createContext, useContext, useMemo, useState } from "react";
 import { api, ApiError } from "../api.ts";
 import { notifyChanged } from "../store.ts";
 import type { Workspace } from "../types.ts";
+import { Btn, ErrorBox, toast } from "../ui.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { ErrorBox, toast } from "./ui.tsx";
 
 // Workspace actions + their confirmation dialogs, shared by every place that lists workspaces
-// (sidebar, task page, workspace panel, board).
+// (top bar, task screen, board, workspace panel).
 interface Actions {
   start: (w: Workspace, opts?: { fresh?: boolean }) => Promise<void>;
   stop: (w: Workspace) => Promise<void>;
@@ -44,7 +44,8 @@ export function WorkspaceActionsProvider({ children }: { children: React.ReactNo
         try {
           await api.resumeWorkspace(w.id);
           notifyChanged();
-          await api.startSession(w.id);
+          // An agent's workspace stays a preview — its session belongs to the agent until taken over.
+          if (!w.agentId || w.takenOver) await api.startSession(w.id);
         } catch (e) {
           report(e);
         }
@@ -99,9 +100,9 @@ export function WorkspaceActionsProvider({ children }: { children: React.ReactNo
           onConfirm={() => doArchive(false)}
           extraActions={
             dirty ? (
-              <button onClick={() => doArchive(true)} className="rounded-lg border border-status-exited/40 px-3 py-2 text-sm text-status-exited hover:bg-status-exited/10">
+              <Btn kind="danger" onClick={() => doArchive(true)}>
                 Archive anyway
-              </button>
+              </Btn>
             ) : undefined
           }
         >

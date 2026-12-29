@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "../api.ts";
 import { navigate } from "../router.ts";
 import { notifyChanged } from "../store.ts";
-import type { Project, Stage, Task, WorkspaceMode } from "../types.ts";
+import type { Priority, Project, Stage, Task, WorkspaceMode } from "../types.ts";
 import { useAgentTypes } from "../useAgentTypes.ts";
-import { ErrorBox, Field, Modal, ModalActions, Segmented } from "./ui.tsx";
+import { Btn, ErrorBox, Field, Modal, ModalActions, PRIORITIES, Segmented } from "../ui.tsx";
 
 type Template = "blank" | "jira" | "review" | "nocode";
 
@@ -56,16 +56,19 @@ export function NewTaskModal({
   stages,
   defaultStageId,
   onClose,
+  onCreated,
 }: {
   project: Project;
   stages: Stage[];
   defaultStageId: string;
   onClose: () => void;
+  onCreated?: (task: Task) => void;
 }) {
   const agentTypes = useAgentTypes();
   const [draft, setDraft] = useState<Draft>(() => loadDraft(project.id));
   const [stageId, setStageId] = useState(defaultStageId);
   const [stageTouched, setStageTouched] = useState(defaultStageId !== stages[0]?.id);
+  const [priority, setPriority] = useState<Priority>("medium");
   const [agentType, setAgentType] = useState(project.defaultAgentType);
   const [created, setCreated] = useState<Task | null>(null);
   const [busy, setBusy] = useState(false);
@@ -122,10 +125,11 @@ export function NewTaskModal({
     try {
       if (!task) {
         const target = startNow && !stageTouched ? workingStage(stages)?.id ?? stageId : stageId;
-        task = await api.createTask(project.id, { title: title.trim(), description: description.trim(), stageId: target });
+        task = await api.createTask(project.id, { title: title.trim(), description: description.trim(), stageId: target, priority });
         setCreated(task);
         localStorage.removeItem(draftKey(project.id));
         notifyChanged();
+        onCreated?.(task);
       }
       if (!startNow) return onClose();
       const ws = await api.createWorkspace(task.id, { mode: MODE_FOR[template], agentType });
@@ -151,7 +155,27 @@ export function NewTaskModal({
   const longPaths = error instanceof ApiError && error.code === "LONG_PATHS";
 
   return (
-    <Modal title="New task" onClose={onClose} onSubmit={() => create(true)} wide>
+    <Modal
+      title="New task"
+      size="wide"
+      onClose={() => !busy && onClose()}
+      onSubmit={() => create(true)}
+      footer={
+        <ModalActions
+          onClose={onClose}
+          onSubmit={() => create(true)}
+          disabled={!title.trim() || busy}
+          label={busy ? "Starting…" : created ? "Retry" : "Create & start"}
+          secondary={
+            !created && (
+              <Btn onClick={() => create(false)} disabled={!title.trim() || busy}>
+                Create
+              </Btn>
+            )
+          }
+        />
+      }
+    >
       <Segmented<Template>
         value={template}
         onChange={setTemplate}
@@ -208,7 +232,7 @@ export function NewTaskModal({
           className="input resize-y font-mono text-xs"
         />
       </Field>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Column">
           <select
             value={stageId}
@@ -225,9 +249,18 @@ export function NewTaskModal({
             ))}
           </select>
         </Field>
+        <Field label="Priority">
+          <select value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="input">
+            {PRIORITIES.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="Agent">
           <select value={agentType} onChange={(e) => setAgentType(e.target.value)} className="input">
-            {agentTypes.map((a) => (
+            {(agentTypes.length ? agentTypes : [{ id: agentType, label: agentType, supportsResume: true }]).map((a) => (
               <option key={a.id} value={a.id}>
                 {a.label}
               </option>
@@ -257,20 +290,6 @@ export function NewTaskModal({
           </>
         )}
       </ErrorBox>
-
-      <ModalActions
-        onClose={onClose}
-        onSubmit={() => create(true)}
-        disabled={!title.trim() || busy}
-        label={busy ? "Starting…" : created ? "Retry" : "Create & start"}
-        secondary={
-          !created && (
-            <button onClick={() => create(false)} disabled={!title.trim() || busy} className="btn-secondary">
-              Create
-            </button>
-          )
-        }
-      />
     </Modal>
   );
 }

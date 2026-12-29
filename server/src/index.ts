@@ -8,11 +8,16 @@ import { api } from "./routes/api.ts";
 import { agentRunner, type TerminalClient } from "./agent/agentRunner.ts";
 import { PORT, HOST } from "./config.ts";
 import { db } from "./db/index.ts";
-import { projects } from "./db/schema.ts";
+import { projects, workspaces } from "./db/schema.ts";
+import { eq } from "drizzle-orm";
 import { startupMaintenance } from "./db/maintenance.ts";
 import { seedGeneralBoard } from "./services/projectService.ts";
 import { ensureWorktreesExcluded } from "./git/gitService.ts";
 import { onBoardEvent } from "./events.ts";
+import { subscribe } from "./agent/logHub.ts";
+import { startDispatcher, stopDispatcher } from "./team/dispatcher.ts";
+import { startMonitor } from "./team/monitor.ts";
+import { getJob, readJobLog } from "./team/store.ts";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const PUBLIC_DIR = join(__dirname, "..", "public");
@@ -107,16 +112,32 @@ wss.on("connection", (ws: WebSocket, req: any) => {
     return;
   }
 
+  const sendData = (data: string) => {
+    if (data && ws.readyState === ws.OPEN) ws.send(Buffer.from(data, "utf8"), { binary: true });
+  };
   const workspaceId = url.searchParams.get("workspaceId");
+  const jobId = url.searchParams.get("jobId");
+  if (jobId && getJob(jobId)) {
+    // Przebieg akcji agenta — podgląd tylko do odczytu.
+    sendData(readJobLog(jobId));
+    ws.on("close", subscribe(`job:${jobId}`, { send: sendData }));
+    return;
+  }
   if (!workspaceId) {
     ws.close();
     return;
   }
 
+  const row = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
+  if (row?.agentId && !row.takenOver) {
+    // Workspace agenta: podgląd na żywo, bez startu PTY (terminal dopiero po „Przejmij”).
+    sendData(agentRunner.replayTail(workspaceId));
+    ws.on("close", subscribe(`ws:${workspaceId}`, { send: sendData }));
+    return;
+  }
+
   const client: TerminalClient = {
-    sendData: (data) => {
-      if (ws.readyState === ws.OPEN) ws.send(Buffer.from(data, "utf8"), { binary: true });
-    },
+    sendData,
     sendState: (state) => {
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "state", ...state }));
     },
@@ -137,6 +158,8 @@ wss.on("connection", (ws: WebSocket, req: any) => {
   ws.on("close", () => agentRunner.detach(workspaceId, client));
 });
 
+startDispatcher(startMonitor);
+
 /* ---------------- Shutdown ---------------- */
 // Stop every agent (whole process trees) before exiting, so a restart doesn't leave orphaned
 // CLIs holding their conversation files. pm2 on Windows can't deliver signals to a fork-mode
@@ -149,6 +172,7 @@ function shutdown(why: string) {
   console.log(`  agent-board: shutting down (${why})`);
   clearInterval(heartbeat);
   try {
+    stopDispatcher();
     agentRunner.stopAll();
   } finally {
     for (const ws of wss.clients) ws.terminate();

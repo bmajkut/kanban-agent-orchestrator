@@ -27,7 +27,7 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -92,6 +92,7 @@ export const api = {
   createTask: (projectId: string, t: { title: string; description?: string; stageId?: string; priority?: string }) =>
     req<Task>("POST", `/projects/${projectId}/tasks`, t),
   updateTask: (id: string, patch: Partial<Task>) => req<Task>("PATCH", `/tasks/${id}`, patch),
+  moveTask: (taskId: string, stageId: string, index: number) => req<Task>("POST", `/stages/${stageId}/move-task`, { taskId, index }),
   deleteTask: (id: string, deleteBranches = false) =>
     req<boolean>("DELETE", `/tasks/${id}?deleteBranches=${deleteBranches}`),
   // workspaces

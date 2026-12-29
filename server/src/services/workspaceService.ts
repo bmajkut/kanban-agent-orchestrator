@@ -7,6 +7,7 @@ import { workspaces, tasks, projects, type Project, type Workspace } from "../db
 import * as gitSvc from "../git/gitService.ts";
 import { GitError, explainGitError } from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { killWorkspaceRun } from "../agent/headlessRunner.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
 import { deleteAgentConversation } from "../util/claudeSession.ts";
 import { SCRATCH_DIR } from "../config.ts";
@@ -194,6 +195,24 @@ async function addExistingBranch(repoPath: string, ref?: string): Promise<{ bran
   return { branch, worktreePath };
 }
 
+// Workspace akcji zespołu: nowa gałąź dokładnie na wskazanym refie.
+export async function createAgentWorkspace(
+  taskId: string,
+  o: { agentId: string; action: string; name: string; branch: string; ref: string; baseBranch: string },
+) {
+  const { project } = projectForTask(taskId);
+  const branch = (await gitSvc.branchExists(project.repoPath, o.branch)) ? `${o.branch}-${nanoid(5).replace(/[^a-zA-Z0-9]/g, "x")}` : o.branch;
+  const worktreePath = gitSvc.worktreePathFor(project.repoPath, branch);
+  await gitSvc.worktreeAddAt(project.repoPath, worktreePath, branch, o.ref);
+  const id = nanoid();
+  const first = !db.select().from(workspaces).where(eq(workspaces.taskId, taskId)).get();
+  db.insert(workspaces)
+    .values({ id, taskId, name: o.name, branch, worktreePath, baseBranch: o.baseBranch, isPrimary: first, agentType: "claude", agentId: o.agentId, agentAction: o.action })
+    .run();
+  emitBoardEvent({ type: "changed" });
+  return getWs(id);
+}
+
 export function getWs(id: string): Workspace {
   const ws = db.select().from(workspaces).where(eq(workspaces.id, id)).get();
   if (!ws) throw new Error("workspace not found");
@@ -229,6 +248,7 @@ export async function archiveWorkspace(id: string, opts: { force?: boolean } = {
   if (ws.status === "archived") return ws;
   if (ws.kind === "scratch") {
     agentRunner.stop(id, "archived");
+    killWorkspaceRun(id);
     db.update(workspaces).set({ status: "archived", runtimeStatus: "idle" }).where(eq(workspaces.id, id)).run();
     emitBoardEvent({ type: "changed" });
     return getWs(id);
@@ -247,15 +267,31 @@ export async function archiveWorkspace(id: string, opts: { force?: boolean } = {
       }
     }
     agentRunner.stop(id, "archived");
+    killWorkspaceRun(id);
     if (ws.kind === "detached") branch = (await gitSvc.headCommit(ws.worktreePath).catch(() => "")) || ws.branch;
     else branch = gitSvc.readWorktreeHead(ws.worktreePath)?.branch || ws.branch;
     await gitSvc.worktreeRemove(project.repoPath, ws.worktreePath).catch(() => {});
   } else {
     agentRunner.stop(id, "archived");
+    killWorkspaceRun(id);
   }
   db.update(workspaces).set({ status: "archived", runtimeStatus: "idle", branch }).where(eq(workspaces.id, id)).run();
   emitBoardEvent({ type: "changed" });
   return getWs(id);
+}
+
+// Removes the local branch of a finished agent action (review, release, test). Skipped when it holds
+// commits of its own that are not on the remote. Resuming the workspace recreates the branch from `branchSha`.
+export async function releaseAgentBranch(id: string): Promise<void> {
+  const ws = getWs(id);
+  if (!ws.agentId || ws.agentAction === "develop" || ws.status !== "archived" || ws.branchSha || !ws.branch.startsWith("kao/")) return;
+  const repo = repoForWorkspace(ws).repoPath;
+  if (!(await gitSvc.branchExists(repo, ws.branch))) return;
+  const sha = await gitSvc.revParse(repo, `refs/heads/${ws.branch}`);
+  const untouched = sha.startsWith(ws.branch.match(/-([0-9a-f]{7})(-\d+)?$/)?.[1] ?? "none"); // the name carries the starting commit
+  if (!untouched && Number((await gitSvc.git(repo, ["rev-list", "--count", sha, "--not", "--remotes"])).trim())) return;
+  await gitSvc.deleteBranch(repo, ws.branch, true);
+  db.update(workspaces).set({ branchSha: sha }).where(eq(workspaces.id, id)).run();
 }
 
 // Resuming (decision B): recreate the worktree at the SAME path/branch, status active.
@@ -283,14 +319,19 @@ export async function resumeWorkspace(id: string) {
             "Check out another branch there, then resume again.",
           );
         }
-        if (!existingWt) await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, ws.branch);
+        // A finished team action's branch may have been released — recreate it where it was.
+        if (!existingWt && ws.branchSha && !(await gitSvc.branchExists(project.repoPath, ws.branch))) {
+          await gitSvc.worktreeAddAt(project.repoPath, worktreePath, ws.branch, ws.branchSha);
+        } else if (!existingWt) {
+          await gitSvc.worktreeAddExisting(project.repoPath, worktreePath, ws.branch);
+        }
       }
     } catch (e) {
       if (!(e instanceof GitError) && !existedBefore) await cleanupFailedWorktree(project.repoPath, worktreePath);
       throw explainGitError(e, "Couldn't recreate the worktree");
     }
   }
-  db.update(workspaces).set({ status: "active", worktreePath, runtimeStatus: "idle" }).where(eq(workspaces.id, id)).run();
+  db.update(workspaces).set({ status: "active", worktreePath, runtimeStatus: "idle", branchSha: null }).where(eq(workspaces.id, id)).run();
   emitBoardEvent({ type: "changed" });
   return getWs(id);
 }
@@ -299,6 +340,7 @@ export async function resumeWorkspace(id: string) {
 export async function deleteWorkspace(id: string, deleteBranch: boolean) {
   const ws = getWs(id);
   agentRunner.stop(id, "deleted");
+  killWorkspaceRun(id);
   if (ws.kind === "scratch") {
     // Only folders this app created — never anything outside its scratch directory.
     if (ws.worktreePath && isInside(ws.worktreePath, SCRATCH_DIR)) rmSync(ws.worktreePath, { recursive: true, force: true });

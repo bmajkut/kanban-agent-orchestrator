@@ -10,9 +10,12 @@ import * as fsSvc from "../services/fsService.ts";
 import * as cleanupSvc from "../services/cleanupService.ts";
 import { insertProject, serializeProject } from "../services/projectService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { touched } from "../team/store.ts";
+import { stageInUse, teamApi, teamOnProjectDelete, teamOnTaskDelete } from "./team.ts";
 import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
 
 export const api = new Hono();
+api.route("/", teamApi);
 
 const ok = <T>(data: T) => ({ ok: true as const, data });
 const err = (message: string, extra: { code?: string; hint?: string; details?: string } = {}) => ({
@@ -120,6 +123,7 @@ api.patch("/projects/:id", async (c) => {
 
 api.delete("/projects/:id", async (c) => {
   const id = c.req.param("id");
+  teamOnProjectDelete(id);
   // Remove the worktree of every workspace in the project before deleting the records.
   const projectTasks = db.select().from(tasks).where(eq(tasks.projectId, id)).all();
   for (const t of projectTasks) {
@@ -247,6 +251,7 @@ api.delete("/stages/:id", (c) => {
   const id = c.req.param("id");
   const hasTasks = db.select().from(tasks).where(eq(tasks.stageId, id)).all();
   if (hasTasks.length > 0) return c.json(err("Stage contains tasks — move them first"), 400);
+  if (stageInUse(id)) return c.json(err("Stage is used by the agent team — change the stage mapping first"), 400);
   db.delete(stages).where(eq(stages.id, id)).run();
   return c.json(ok(true));
 });
@@ -280,7 +285,7 @@ api.post("/projects/:id/tasks", async (c) => {
   if (projStages.length === 0) return c.json(err("project has no stages"), 400);
   const stageId = body.stageId && projStages.some((s) => s.id === body.stageId) ? body.stageId : projStages[0].id;
   const priority = body.priority && PRIORITIES.includes(body.priority) ? body.priority : "medium";
-  const count = db.select().from(tasks).where(eq(tasks.stageId, stageId)).all().length;
+  const count = db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, stageId)).get()?.n ?? 0;
   const id = nanoid();
   db.insert(tasks)
     .values({ id, projectId, stageId, title: body.title.trim(), description: body.description?.trim() || "", priority, position: count })
@@ -299,22 +304,54 @@ api.patch("/tasks/:id", async (c) => {
   const body = await c.req.json<{ title?: string; description?: string; stageId?: string; position?: number; priority?: string }>();
   const t = db.select().from(tasks).where(eq(tasks.id, id)).get();
   if (!t) return c.json(err("task does not exist"), 404);
+  const next = {
+    title: body.title?.trim() || t.title,
+    description: body.description ?? t.description,
+    stageId: body.stageId || t.stageId,
+    priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
+    // changing the column without a position (status select) → bottom of the new column
+    position:
+      body.position ??
+      (body.stageId && body.stageId !== t.stageId
+        ? (db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, body.stageId)).get()?.n ?? 0)
+        : t.position),
+  };
   db.update(tasks)
-    .set({
-      title: body.title?.trim() || t.title,
-      description: body.description ?? t.description,
-      stageId: body.stageId || t.stageId,
-      priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
-      position: body.position ?? t.position,
-    })
+    .set({ ...next, ...touched(t, next) })
     .where(eq(tasks.id, id))
     .run();
   return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
 });
 
+// Order of a column: put `taskId` into stage `:id` at `index` (0 = top) and renumber the
+// column 0..n-1 in one transaction. Moves between columns and within a column alike.
+api.post("/stages/:id/move-task", async (c) => {
+  const stageId = c.req.param("id");
+  const body = await c.req.json<{ taskId?: string; index?: number }>();
+  const st = db.select().from(stages).where(eq(stages.id, stageId)).get();
+  if (!st) return c.json(err("stage does not exist"), 404);
+  const t = body.taskId ? db.select().from(tasks).where(eq(tasks.id, body.taskId)).get() : undefined;
+  if (!t || t.projectId !== st.projectId) return c.json(err("task does not exist in this project"), 404);
+  const column = db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.stageId, stageId))
+    .orderBy(asc(tasks.position), asc(tasks.createdAt))
+    .all()
+    .map((r) => r.id)
+    .filter((id) => id !== t.id);
+  const index = Math.max(0, Math.min(column.length, Math.floor(Number(body.index) || 0)));
+  column.splice(index, 0, t.id);
+  db.transaction((tx) => {
+    column.forEach((id, position) => tx.update(tasks).set({ stageId, position, ...(id === t.id ? touched(t, { stageId }) : {}) }).where(eq(tasks.id, id)).run());
+  });
+  return c.json(ok(db.select().from(tasks).where(eq(tasks.id, t.id)).get()));
+});
+
 api.delete("/tasks/:id", async (c) => {
   const id = c.req.param("id");
   const deleteBranches = c.req.query("deleteBranches") === "true";
+  teamOnTaskDelete(id);
   // Cascade: each workspace → remove its worktree from disk + history (+ optionally the branch).
   const wss = db.select().from(workspaces).where(eq(workspaces.taskId, id)).all();
   for (const w of wss) await wsSvc.deleteWorkspace(w.id, deleteBranches).catch(() => {});
@@ -328,6 +365,7 @@ const withRuntime = <T extends Workspace>(w: T) => ({
   ...wsSvc.withLiveGitState(w),
   live: agentRunner.isAlive(w.id),
   tokens: agentRunner.tokens(w.id),
+  ptySize: agentRunner.getSize(w.id),
 });
 
 // Workspace's last activity = most recent terminal log entry (index lookup per workspace).

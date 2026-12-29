@@ -18,6 +18,7 @@ PROJECT (repo on disk) ─┬─ TASK ─┬─ WORKSPACE = worktree + agent ses
 - Node ≥ 22, `git` (with worktree support)
 - **Claude Code CLI** (`claude`) logged in on the host — the default agent. Claude Code and Cursor continue their conversation after a stop or a server restart; the other CLIs start a new one
 - Optional, only for the CLIs you actually pick per workspace, each logged in on the host: **Cursor** (`cursor-agent`), **Codex** (`codex`), **Gemini CLI** (`gemini`), **Aider** (`aider`), **OpenCode** (`opencode`), **GitHub Copilot CLI** (`copilot`)
+- For the agent team: **GitHub CLI** (`gh`) logged in with write access to the repo, and `git push` to `origin` without a password prompt
 - To compile native modules (`node-pty`, `better-sqlite3`): `python3`, `make`, `g++`
 
 ## Quick start
@@ -45,12 +46,38 @@ The SQLite database (`~/.agent-board/agent-board.db`, overridable via `AGENT_BOA
 
 ## Working with it
 
-- **Waiting for you** — the top of the sidebar lists agents that finished and wait for input; the tab title shows their count and the tab icon gets a dot. The sidebar's **Notify** / **Sound** toggles add a desktop notification or a sound. Desktop notifications need HTTPS (a browser rule); over plain http the title, icon and sound still work.
-- **Ctrl+K** jumps to any workspace, task or project. In dialogs, **Esc** closes and **Ctrl+Enter** submits; in the prompt box under the terminal, **Ctrl+Enter** sends.
+- **Waiting for you** — the top bar's **Workspaces** menu lists agents that finished and wait for input (the button gets a pulsing dot); the tab title shows their count and the tab icon gets a dot. The menu's **Notify** / **Sound** toggles add a desktop notification or a sound. Desktop notifications need HTTPS (a browser rule); over plain http the title, icon and sound still work.
+- **Ctrl+K** jumps to any workspace, task or project; **/** focuses the board's task search. In dialogs, **Esc** closes (in a text field, the first Esc only leaves the field) and **Ctrl+Enter** submits; in the prompt box under the terminal, **Ctrl+Enter** sends.
 - **New task** has templates (Jira ticket, PR review, no code) and **Create & start**, which also creates the workspace and opens it.
 - Agents don't start by themselves when you open a workspace — a stopped one offers **Resume conversation** or **Start over** (a new conversation seeded with the task description again). Agents idle for `AGENT_BOARD_IDLE_STOP_HOURS` are stopped to free memory.
-- Moving a task to the board's last column offers to archive its workspaces. The broom icon on the board (**Clean up**) finds finished workspaces, leftover branches and worktrees no workspace knows about.
+- Moving a task to the board's last column offers to archive its workspaces. **Clean up** in the project menu finds finished workspaces, leftover branches and worktrees no workspace knows about.
 - New branches start from `origin/<base branch>` after a fetch (per-project setting, with an optional branch prefix such as `feature/`).
+
+## Agent team
+
+The "Team" column on the board. A monitor reads GitHub through `gh` every 2 minutes, and a dispatcher in the backend runs agents non-interactively (`claude -p`, within your Claude subscription):
+
+```
+issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework → merge (yours by default)
+      → Release (staging) → Tester → issue closed / new issues
+```
+
+1. **Create team** on the board and describe how the agents should behave (agent card → "Behaviour").
+2. In **Automation**, check the board columns, optionally configure staging, and click **Turn on**. If the repo already has open issues or PRs, choose whether the team should take them on.
+3. The **Team** view collects everything waiting for your decision; **Stop all** stops every agent.
+
+- The team takes on only issues and PRs with its **label** (`kao` by default). Add it on GitHub, or hand an item over in "Issues" and KAO adds it. In **Automation** you can change the label or let the team take everything. PRs opened by the team and issues reported by its agents don't need the label.
+- Triage, the Reviewer and your own PR agents can have their **own label** instead, e.g. a second reviewer only for `security`. For PRs opened by the team it is also looked up on the original issue.
+- An agent's workspace shows its **Activity**: what it says it is doing, with commands and their output folded underneath. "Take over" switches to a normal terminal.
+- **Ask** under the Activity sends a question to the agent, also long after the task is finished. It answers from its own conversation and only reads; nothing changes in the code, the PR or the task.
+- An issue declined by Triage stays on GitHub with a comment. Your new comment or "Assess again" starts another assessment.
+- Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.
+- By default only you merge. In **Automation → Merging** you can let the team merge its own PRs: all checks have to pass, the exact version has to be approved, and changes to the listed files (deployment, workflows, migrations…) still wait for you.
+- KAO never merges your PRs and never deploys to production.
+
+> ⚠️ Developer, Tester and agents with full permissions run on your system account. Trust only authors you would give server access to, and protect the main branch on GitHub. A repo open to strangers needs agent isolation first.
+
+Tests: `npm test` (fake `gh` and `claude`, separate database).
 
 ## Configuration (env)
 

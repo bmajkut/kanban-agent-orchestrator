@@ -1,3 +1,4 @@
+import { projectEnv } from "./headlessRunner.ts";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { exec, execFile, execFileSync } from "node:child_process";
@@ -8,6 +9,7 @@ import { workspaces, terminalLogs, tasks } from "../db/schema.ts";
 import { pruneWorkspaceLogs } from "../db/maintenance.ts";
 import { IDLE_STOP_MS, YOLO } from "../config.ts";
 import { emitBoardEvent } from "../events.ts";
+import { isLocked } from "./sessionLocks.ts";
 import { resolveAgentType, type AgentTypeDef } from "./agentTypes.ts";
 import { resolveCommand } from "./resolveCommand.ts";
 
@@ -112,6 +114,13 @@ class AgentRunner {
 
   tokens(workspaceId: string): string | null {
     return this.sessions.get(workspaceId)?.tokens ?? null;
+  }
+
+  // Current PTY size — lets view-only terminals (Monitor tiles) render at the session's real
+  // geometry instead of resizing it to their own small box.
+  getSize(workspaceId: string): { cols: number; rows: number } | null {
+    const proc = this.sessions.get(workspaceId)?.proc;
+    return proc ? { cols: proc.cols, rows: proc.rows } : null;
   }
 
   state(workspaceId: string): SessionState {
@@ -266,6 +275,8 @@ class AgentRunner {
   private async spawnSession(workspaceId: string, fresh: boolean): Promise<void> {
     const ws = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get();
     if (!ws) throw new Error("workspace not found");
+    if (isLocked(workspaceId)) throw new Error("an agent action is running in this workspace");
+    if (ws.agentId && !ws.takenOver) throw new Error("this is an agent workspace — use \"Take over\"");
     if (ws.status !== "active") throw new Error("workspace is archived — resume it first");
     if (!ws.worktreePath) throw new Error("workspace has no folder on disk");
     if (ws.kind === "scratch") mkdirSync(ws.worktreePath, { recursive: true });
@@ -332,7 +343,7 @@ class AgentRunner {
         cols: size.cols,
         rows: size.rows,
         cwd: ws.worktreePath,
-        env: { ...process.env, TERM: "xterm-256color" } as { [k: string]: string },
+        env: { ...projectEnv(), TERM: "xterm-256color" } as { [k: string]: string },
       });
     } catch (e: any) {
       throw new Error(`failed to start '${agent.command}' (${command}): ${e?.message || e}`);
@@ -502,7 +513,7 @@ class AgentRunner {
 
   // Replay from the DB when no session is in memory (e.g. after a server restart, exited):
   // only the newest rows, up to the replay cap.
-  private replayTail(workspaceId: string): string {
+  replayTail(workspaceId: string): string {
     const rows = sqlite
       .prepare("SELECT chunk FROM terminal_logs WHERE workspace_id = ? ORDER BY id DESC")
       .iterate(workspaceId) as IterableIterator<{ chunk: string }>;
