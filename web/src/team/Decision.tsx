@@ -3,6 +3,7 @@ import { api } from "../api.ts";
 import { navigate } from "../router.ts";
 import type { Task } from "../types.ts";
 import { Btn, ErrorBanner, Help, Tooltip } from "../ui.tsx";
+import { ReviewTalk } from "./ReviewTalk.tsx";
 import { STATE_LABEL, STATE_TIP, isWaiting, teamApi, type Overview, type Waiting } from "./teamApi.ts";
 
 type T = Pick<Waiting, "id" | "autoState" | "autoKind" | "phase" | "prNumber" | "ownerAgentId">;
@@ -88,6 +89,7 @@ export function TaskCycle({ taskId }: { taskId: string }) {
         {t.waitReason && <span className="max-h-24 overflow-y-auto whitespace-pre-wrap text-sm">{t.waitReason}</span>}
       </div>
       {t.autoData?.triageReason && <div className="mt-1 line-clamp-2 text-xs text-text-muted">Triage: {t.autoData.triageReason}</div>}
+      <ReviewTalk threads={t.autoData?.threads ?? []} />
       {isWaiting(t.autoState) && <DecisionBar t={{ ...t, autoState: t.autoState, autoKind: t.autoKind!, phase: t.autoData?.phase ?? null, prNumber: t.prNumber ?? null, ownerAgentId: t.ownerAgentId ?? null }} onDone={load} />}
     </div>
   );

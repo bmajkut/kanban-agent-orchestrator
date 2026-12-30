@@ -44,11 +44,12 @@ export const CORE: Record<CoreRole, { name: string; permissions: "read" | "full"
 ## What to look at
 - Whether the change solves the described problem without breaking existing behaviour.
 - Edge cases, error handling, security, data loss.
-- Whether the tests check what they should.
+- Whether the tests check what they should: read them, and look at the CI results.
 
 ## Rules
 - Read the code around the change, not just the diff.
-- Use **blocking** only for real problems, and describe the scenario in which they occur.
+- Look for ways to break the change: unusual input, missing data, repeated or interrupted runs.
+- Describe the scenario in which a problem occurs.
 - Mark style remarks and small improvements as **suggestion**.
 - Do not report problems that existed before the change.`,
   },
@@ -90,7 +91,18 @@ const CODE = `- Work only in the current directory (a separate worktree) and on 
 - status=done: the work is finished and committed. status=blocked: the owner has to decide (put the question in question).`;
 
 const REVIEW = `- You are reviewing exactly the commit checked out in the working directory.
-- verdict=request_changes only when at least one finding has severity=blocking.`;
+- severity=blocking: with some realistic input or state the change gives wrong or missing data, crashes, loses data, opens a security hole, breaks something that worked or does not do what the task asks. It is blocking also when the case is rare or no current data triggers it. Missing tests for the behaviour the change adds or fixes are blocking too.
+- severity=suggestion: everything works, but the code could be better. When you hesitate between the two, choose blocking.
+- verdict=request_changes when at least one finding is blocking or a blocking remark stays unresolved.
+- Every finding opens its own conversation with the author, who has to answer it. Report one problem per finding, with file and line, and say what would settle it. Do not pad the review with trivia.
+- Do not write "it does not block" next to a real problem, and do not hide remarks in summary: each belongs in findings.
+- checked: list what you verified and how, one short point each (scenarios traced, code read around the change, tests read, CI results). Fill it in also when you have no findings. Be honest about what you could not check.
+- You do not run tests; CI does. Read the tests of this change and its CI log, and confirm that these tests ran and passed. If they did not run in CI, say so.
+- threads: your earlier remarks that are still open. Judge each one by its id. resolved=true when the fix is really in the code or the author's reasons convince you; resolved=false when not, and then say in comment exactly what is still missing. Check the code, do not take the author's word. The owner's opinion in a conversation settles it.
+- In a repeated review do not repeat remarks that are already in a conversation. New findings should concern the new changes, or blocking problems missed earlier.`;
+
+const REPLIES = `- replies: when the task lists remarks from the review, answer every one of them by its id. action=fixed: you changed the code; say what you did. action=declined: you are not changing it; give concrete reasons. Fix real problems, also small ones; decline only when the remark is wrong or the change would do harm or go beyond the task. The reviewer decides whether your answer is enough.
+- If you declined all remarks and there is nothing to change, status=done without a new commit is fine.`;
 
 export function contractFor(a: Pick<Agent, "role" | "output" | "permissions">): string {
   const parts = [COMMON];
@@ -103,13 +115,13 @@ export function contractFor(a: Pick<Agent, "role" | "output" | "permissions">): 
 - An L or breaking change needs the owner's approval. If the owner gave it in a comment, put that comment's id in approval_comment_id.
 - Include the owner's guidance from the comments in the plan.`);
   if (a.role === "developer")
-    parts.push(CODE, "- status=not_reproducible: only for a bug, when a real attempt to reproduce it showed that it does not occur. Describe what you checked in summary; the issue will be closed.");
+    parts.push(CODE, REPLIES, "- status=not_reproducible: only for a bug, when a real attempt to reproduce it showed that it does not occur. Describe what you checked in summary; the issue will be closed.");
   if (a.role === "reviewer") parts.push(REVIEW);
   if (a.role === "release") parts.push("- KAO does the deployment, tag and publishing. Return only the version, the changelog and notes for the tester.");
   if (a.role === "tester")
     parts.push("- Give a result for every issue in the release: confirmed, failed or unverifiable (when it cannot be checked).\n- Put only new bugs in bugs, not fixes from this release that do not work.");
   if (a.role === "custom") {
-    if (a.output === "pull_request") parts.push(CODE, "- If there is nothing to change, return status=no_changes.");
+    if (a.output === "pull_request") parts.push(CODE, REPLIES, "- If there is nothing to change, return status=no_changes.");
     if (a.output === "pr_comment") parts.push(REVIEW);
     if (a.output === "issues") parts.push("- Put the problems to report as issues in bugs, most important first. An empty list means no problems.");
     if (a.output === "report") parts.push("- Return a Markdown report in report.");
@@ -121,9 +133,12 @@ const obj = (properties: Record<string, unknown>, required = Object.keys(propert
 const str = { type: "string" };
 const en = (...v: string[]) => ({ type: "string", enum: v });
 
+const REPLIES_SCHEMA = { type: "array", items: obj({ id: { type: "integer" }, action: en("fixed", "declined"), comment: str }) };
 const REVIEW_SCHEMA = obj({
   verdict: en("approve", "request_changes"),
   summary: str,
+  checked: { type: "array", items: str },
+  threads: { type: "array", items: obj({ id: { type: "integer" }, resolved: { type: "boolean" }, comment: str }) },
   findings: { type: "array", items: obj({ severity: en("blocking", "suggestion"), file: str, line: { type: "integer" }, comment: str }, ["severity", "comment"]) },
 });
 const BUGS = { type: "array", items: obj({ title: str, body: str, severity: en("critical", "high", "medium", "low") }) };
@@ -147,7 +162,7 @@ export function schemaFor(a: Pick<Agent, "role" | "output">): any {
         ["decision", "type", "priority", "size", "breaking", "reason"],
       );
     case "developer":
-      return obj({ status: en("done", "blocked", "not_reproducible"), title: str, summary: str, tests: str, question: str }, ["status", "title", "summary"]);
+      return obj({ status: en("done", "blocked", "not_reproducible"), title: str, summary: str, tests: str, question: str, replies: REPLIES_SCHEMA }, ["status", "title", "summary"]);
     case "reviewer":
       return REVIEW_SCHEMA;
     case "release":
@@ -161,7 +176,7 @@ export function schemaFor(a: Pick<Agent, "role" | "output">): any {
   }
   switch (a.output) {
     case "pull_request":
-      return obj({ status: en("done", "blocked", "no_changes"), title: str, summary: str, tests: str, question: str }, ["status", "title", "summary"]);
+      return obj({ status: en("done", "blocked", "no_changes"), title: str, summary: str, tests: str, question: str, replies: REPLIES_SCHEMA }, ["status", "title", "summary"]);
     case "pr_comment":
       return REVIEW_SCHEMA;
     case "issues":

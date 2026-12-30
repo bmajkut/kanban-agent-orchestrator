@@ -10,12 +10,21 @@ import * as github from "./github.ts";
 import { afterMergeAgents, reviewersOf } from "./labels.ts";
 import { tryMerge } from "./merge.ts";
 import { phrases } from "./phrases.ts";
+import { holding, openThreads, positions, syncThreads, talkSize, threadsOf } from "./threads.ts";
 import { activeJobs, cancelJobs, enqueue } from "./queue.ts";
 import { coreAgent, endOfStage, getAgent, getAutomation, getProject, getTask, hasStaging, patchData, patchTask, setState, type AutoState } from "./store.ts";
 
 // Reguły cyklu: co dzieje się z taskiem po zdarzeniach z GitHuba i wynikach agentów.
 
 const CHECKS_GRACE_MS = Number(process.env.AGENT_BOARD_CHECKS_GRACE_MS ?? 40_000);
+const CHECKS_WAIT_MS = 30 * 60_000; // after that the review starts without waiting for the checks
+const HOUR = 3600_000;
+// Reasons of rework that can go away on their own, without a new commit.
+const CONFLICT = "conflict with the base branch";
+const CHECKS = "failed checks";
+const CLOSED = "closed";
+export const REVIEW = "review remarks";
+export const FEEDBACK = "owner's feedback";
 
 export const getIssue = (id: string) => db.select().from(githubIssues).where(eq(githubIssues.id, id)).get();
 export const patchIssue = (id: string, set: Partial<GithubIssue>) => db.update(githubIssues).set(set).where(eq(githubIssues.id, id)).run();
@@ -98,18 +107,20 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
   const task = getTask(taskId)!;
   const a = getAutomation(task.projectId)!;
   const owner = task.ownerAgentId ? getAgent(task.ownerAgentId) : undefined;
-  patchData(taskId, { feedback });
+  patchData(taskId, { feedback, problem: { reason, sha: task.prSha } });
   if (!owner) return void setState(taskId, "awaiting_human", `PR feedback: ${reason}`);
   if (owner.deletedAt) return void setState(taskId, "awaiting_human", "The PR needs changes, but its agent has been deleted");
-  if (!byUser && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Reached the limit of ${a.maxRounds} rework rounds (${reason})`);
-  patchTask(taskId, { rounds: byUser ? 0 : task.rounds + 1 });
+  // Conflicts come from other people's merges, so they do not use up the agent's rounds.
+  const counts = !byUser && reason !== CONFLICT;
+  if (counts && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Reached the limit of ${a.maxRounds} rework rounds (${reason})${reason === REVIEW ? `. The agents did not agree, so you decide: write what to do, or resolve the conversation on GitHub.\n\n${positions(holdingOf(task))}` : ""}`);
+  patchTask(taskId, { rounds: byUser ? 0 : task.rounds + (counts ? 1 : 0) });
   if (!setState(taskId, "changes_requested")) return;
   const ok = enqueue({
     projectId: task.projectId,
     agentId: owner.id,
     kind: "rework",
     taskId,
-    key: `rework:${taskId}:${task.prSha}:${reason}${byUser ? `:${Date.now()}` : ""}`,
+    key: `rework:${taskId}:${task.prSha}:${reason}${byUser ? `:${Date.now()}` : reason === REVIEW ? `:${talkSize(task)}` : ""}`,
     payload: { feedback, reason },
   });
   if (!ok) setState(taskId, "awaiting_human", `The same problem came back for the same PR version (${reason})`);
@@ -120,8 +131,17 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
 // Labels of the PR and of the issue it came from.
 const labelsOf = (task: Task, pr: string[] = task.autoData?.labels ?? []) => [...pr, ...((task.issueNumber && issueByNumber(task.projectId, task.issueNumber)?.labels) || [])];
 
-export function requestReviews(task: Task, suffix = ""): void {
-  for (const ag of reviewersOf(task, labelsOf(task))) {
+// Open remarks that keep the PR from being ready. On the user's own PR only the blocking ones do.
+export const holdingOf = (task: Task) => holding(task, labelsOf(task)).filter((t) => task.ownerAgentId || t.severity === "blocking");
+
+// The same version again, but only for the agents whose remarks have got an answer.
+export function continueReview(task: Task): void {
+  const waiting = new Set(openThreads(task).map((t) => t.agentId));
+  requestReviews(task, `:t${talkSize(task)}`, (id) => waiting.has(id));
+}
+
+export function requestReviews(task: Task, suffix = "", only: (agentId: string) => boolean = () => true): void {
+  for (const ag of reviewersOf(task, labelsOf(task)).filter((x) => only(x.id))) {
     enqueue({
       projectId: task.projectId,
       agentId: ag.id,
@@ -144,6 +164,13 @@ export function gatesOf(task: Task): AgentJob[] {
   });
 }
 
+function readyReason(task: Task): string {
+  const left = openThreads(task).length;
+  const text = `${gatesOf(task).length ? "PR ready — waiting for your merge" : "No agent has to approve this PR — merging is up to you"}${left ? `. Suggestions still open: ${left}` : ""}`;
+  if (task.prChecks === "blocked") return `${text}. The checks did not run: ${task.autoData?.ciBlocked}`;
+  return task.prChecks === "pending" ? `${text}. The checks are still running` : text;
+}
+
 // Zbiorcza decyzja: czekamy na Reviewera i wszystkich włączonych agentów blokujących dla tego samego SHA.
 export async function evaluateReviews(taskId: string): Promise<void> {
   const task = getTask(taskId);
@@ -157,17 +184,19 @@ export async function evaluateReviews(taskId: string): Promise<void> {
   const failed = gates.find((j) => j.status !== "succeeded");
   if (failed) return void setState(taskId, "awaiting_human", `Review failed: ${failed.error ?? "agent error"}`);
 
-  const blocking = gates.filter((j) => isBlockingReview(j.result));
+  if (holdingOf(task).length) return requestChanges(taskId, "", REVIEW);
+  // Reviews made before remarks had conversations.
+  const blocking = threadsOf(task).length ? [] : gates.filter((j) => isBlockingReview(j.result));
   if (blocking.length) {
     const text = blocking.map((j) => `## ${getAgent(j.agentId)?.name}\n\n${formatReview(j.result)}`).join("\n\n");
-    return requestChanges(taskId, text, "uwagi z review");
+    return requestChanges(taskId, text, REVIEW);
   }
   const a = getAutomation(task.projectId)!;
   if (task.ownerAgentId) {
     const cwd = getProject(task.projectId)!.repoPath;
     if ((await github.viewPr(cwd, a.repo!, task.prNumber!)).draft) await github.markReady(cwd, a.repo!, task.prNumber!);
   }
-  setState(taskId, "awaiting_merge", gates.length ? "PR ready — waiting for your merge" : "No agent has to approve this PR — merging is up to you");
+  setState(taskId, "awaiting_merge", readyReason(getTask(taskId)!));
   await tryMerge(taskId);
 }
 
@@ -175,40 +204,81 @@ export const isBlockingReview = (r: any) => r?.verdict === "request_changes" || 
 export const formatReview = (r: any) =>
   [r.summary, ...(r.findings ?? []).map((f: any) => `- **${phrases(r.summary)[f.severity === "blocking" ? "blocking" : "suggestion"]}**${f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ""}\`` : ""}: ${f.comment}`)].join("\n");
 
-export async function onPrUpdate(taskId: string, pr: github.GhPr): Promise<void> {
+// The PR waits for the user, but what it was waiting for has changed on GitHub.
+function movedOn(task: Task, pr: github.GhPr, checks: github.Checks, newSha: boolean, talked: boolean): boolean {
+  if (task.autoState !== "awaiting_human") return false;
+  if (db.select().from(workspaces).where(and(eq(workspaces.taskId, task.id), eq(workspaces.takenOver, true))).get()) return false;
+  const problem = task.autoData?.problem as { reason: string; sha: string } | null | undefined;
+  if (newSha || problem?.reason === CLOSED || (talked && problem?.reason === REVIEW)) return true;
+  if (problem?.sha !== pr.sha) return false;
+  return (problem.reason === CHECKS && (checks === "success" || checks === "blocked")) || (problem.reason === CONFLICT && pr.mergeable);
+}
+
+// CI that could not start is tried again after 1, 2, 4 and then every 6 hours, or when the user resumes the task.
+async function retryChecks(task: Task, pr: github.GhPr, now: boolean): Promise<void> {
+  if (!task.ownerAgentId) return;
+  const last = task.autoData?.ciRetry?.sha === pr.sha ? task.autoData.ciRetry : { sha: pr.sha, n: 0, at: Date.now() };
+  const due = now || Date.now() - last.at >= Math.min(2 ** last.n, 6) * HOUR;
+  patchData(task.id, { ciRetry: due ? { sha: pr.sha, n: last.n + 1, at: Date.now() } : last });
+  if (due) await github.rerunFailed(getProject(task.projectId)!.repoPath, getAutomation(task.projectId)!.repo!, pr.failedChecks).catch((e) => console.warn(`[team] checks of PR #${pr.number}: ${e.message}`));
+}
+
+export async function onPrUpdate(taskId: string, pr: github.GhPr, byUser = false): Promise<void> {
   let task = getTask(taskId)!;
   if (pr.state === "merged") return onMerged(task);
   if (pr.state === "closed") {
-    if (task.autoState !== "awaiting_human" && task.autoState !== "closed") {
-      cancelJobs(eq(agentJobs.taskId, taskId), "PR closed");
-      setState(taskId, "awaiting_human", "The PR was closed without merging");
-    }
+    if (task.autoState === "closed" || (task.autoState === "awaiting_human" && task.autoData?.problem?.reason === CLOSED)) return;
+    cancelJobs(eq(agentJobs.taskId, taskId), "PR closed");
+    patchData(taskId, { problem: { reason: CLOSED, sha: pr.sha } });
+    setState(taskId, "awaiting_human", "The PR was closed without merging");
     return;
   }
   if (task.autoData?.staleShas?.includes(pr.sha)) return;
   // Tuż po push GitHub może nie mieć jeszcze zarejestrowanych checków.
   if (pr.checks === "none" && Date.now() - (task.autoData?.pushedAt ?? 0) < CHECKS_GRACE_MS) return;
+  const cwd = getProject(task.projectId)!.repoPath;
+  const repo = getAutomation(task.projectId)!.repo!;
+  const ciBlocked = pr.checks === "failure" ? await github.whyNotStarted(cwd, repo, pr.failedChecks) : null;
+  const checks = ciBlocked ? "blocked" : pr.checks;
+  const talked = await syncThreads(cwd, repo, taskId, (author) => isTrusted(task.projectId, author)).catch((e) => (console.warn(`[team] threads of PR #${pr.number}: ${e.message}`), false));
+  task = getTask(taskId)!;
+  if (task.autoData?.staleShas?.includes(pr.sha)) return; // the agent pushed a new version in the meantime
   const newSha = task.prSha !== pr.sha;
+  const newChecks = task.prChecks !== checks;
   // A label added later brings in the agents it belongs to, also for a version that is already reviewed.
   const before = task.autoData?.labels ? reviewersOf(task, labelsOf(task)).map((x) => x.id) : null;
   const joined = !!before && reviewersOf(task, labelsOf(task, pr.labels)).some((x) => !before.includes(x.id));
-  patchData(taskId, { labels: pr.labels });
-  patchTask(taskId, { prSha: pr.sha, prChecks: pr.checks, prUrl: pr.url });
-  const st = task.autoState as AutoState;
-  if ((newSha || joined) && (st === "awaiting_merge" || (st === "awaiting_human" && !task.ownerAgentId))) setState(taskId, "reviewing");
+  const back = movedOn(task, pr, checks, newSha, talked);
+  const pending = task.autoData?.pending?.sha === pr.sha ? task.autoData.pending : { sha: pr.sha, since: Date.now() };
+  patchData(taskId, { labels: pr.labels, ciBlocked, ...(checks === "pending" ? { pending } : {}) });
+  patchTask(taskId, { prSha: pr.sha, prChecks: checks, prUrl: pr.url });
+  if (back) {
+    patchData(taskId, { problem: null });
+    if (newSha || talked) patchTask(taskId, { rounds: 0 });
+  }
+  if (back || ((newSha || joined) && task.autoState === "awaiting_merge") || (joined && task.autoState === "awaiting_human" && !task.ownerAgentId)) setState(taskId, "reviewing");
   task = getTask(taskId)!;
   if (task.autoState !== "reviewing" && task.autoState !== "awaiting_merge") return;
-  if (pr.conflicting) return requestChanges(taskId, `The PR conflicts with ${pr.base}. Merge origin/${pr.base} into your branch (merge, no rebase), resolve the conflicts and check that everything works.`, "conflict with the base branch");
-  if (pr.checks === "pending") return;
-  if (pr.checks === "failure") {
-    const a = getAutomation(task.projectId)!;
-    const logs = task.ownerAgentId ? await github.failedLogs(getProject(task.projectId)!.repoPath, a.repo!, pr.failedChecks) : "";
-    return requestChanges(taskId, `Failed checks: ${pr.failedChecks.map((c) => c.name).join(", ")}.\n${logs}`, "failed checks");
+  if (pr.conflicting) return requestChanges(taskId, `The PR conflicts with ${pr.base}. Merge origin/${pr.base} into your branch (merge, no rebase), resolve the conflicts and check that everything works.`, CONFLICT, byUser);
+  if (checks === "failure") {
+    const logs = task.ownerAgentId ? await github.failedLogs(cwd, repo, pr.failedChecks) : "";
+    return requestChanges(taskId, `Failed checks: ${pr.failedChecks.map((c) => c.name).join(", ")}.\n${logs}`, CHECKS, byUser);
   }
-  if (task.autoState === "reviewing") {
-    requestReviews(task);
-    await evaluateReviews(taskId);
+  if (checks === "blocked") await retryChecks(task, pr, byUser);
+  if (task.autoState === "awaiting_merge") {
+    if (newChecks) setState(taskId, "awaiting_merge", readyReason(task));
+    return;
   }
+  if (checks === "pending" && Date.now() - pending.since < CHECKS_WAIT_MS) {
+    if (!reviewJobs(task).length) patchTask(taskId, { waitReason: "The review starts when the checks finish" });
+    return;
+  }
+  patchTask(taskId, { waitReason: null });
+  // A review that failed or was cancelled earlier would otherwise block this version for good.
+  const redo = byUser || (back && gatesOf(task).some((j) => j.status === "failed" || j.status === "cancelled"));
+  if (back && talked && !newSha && holdingOf(task).length) continueReview(task);
+  else requestReviews(task, redo ? `:r${Date.now()}` : "");
+  await evaluateReviews(taskId);
 }
 
 export function trackPr(projectId: string, pr: github.GhPr): Task {
@@ -230,6 +300,7 @@ export function trackPr(projectId: string, pr: github.GhPr): Task {
 
 async function onMerged(task: Task): Promise<void> {
   if (task.autoState === "merged" || task.autoState === "closed") return;
+  if (task.autoState === "awaiting_human" && task.mergedAt) return; // released, but the Tester needs the user's decision
   cancelJobs(eq(agentJobs.taskId, task.id), "PR merged");
   patchTask(task.id, { mergedAt: Date.now() });
   if (!setState(task.id, "merged")) return;
@@ -341,6 +412,7 @@ export function reopenAfterTest(taskId: string, notes: string): void {
     return void setState(taskId, "awaiting_human", `The fix does not work on staging: ${notes}`);
   }
   patchTask(taskId, { prNumber: null, prUrl: null, prSha: null, prChecks: null, rounds: 0, mergedAt: null, releaseTaskId: null });
+  patchData(taskId, { threads: [] }); // they belong to the merged PR
   setState(taskId, "ready");
   startDevelopment(getTask(taskId)!, `The previous fix (already on the main branch) does not work on staging:\n${notes}`, `:v${failures + 1}`);
 }

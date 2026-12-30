@@ -27,6 +27,7 @@ async function obstacle(task: Task, a: Automation, cwd: string): Promise<string 
   if (owner?.trigger === "merged") return "opened by an agent that runs after merges";
   const gates = cycle.gatesOf(task);
   if (!gates.some((j) => j.kind === "review") || gates.some((j) => j.status !== "succeeded" || cycle.isBlockingReview(j.result))) return "this version has no complete approval";
+  if (cycle.holdingOf(task).length) return "review remarks are still open";
   const pr = await github.viewPr(cwd, a.repo!, task.prNumber!);
   if (pr.state !== "open" || pr.sha !== task.prSha) return "";
   if (pr.draft) return "the PR is a draft";

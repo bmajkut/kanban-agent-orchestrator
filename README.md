@@ -61,6 +61,9 @@ issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework →
 - **Ask** under the Activity sends a question to the agent, also long after the task is finished. It answers from its own conversation and only reads; nothing changes in the code, the PR or the task.
 - An issue declined by Triage stays on GitHub with a comment. Your new comment or "Assess again" starts another assessment.
 - Add your own agents with "+ Agent": choose when they run, what they do with the result and whether they block PRs.
+- The team looks after a PR until it is merged. The Developer gets failed checks with their log and conflicts with the main branch (conflicts don't use up rework rounds). If CI cannot start at all (e.g. a GitHub billing problem), the review goes on without it and KAO retries the checks of the team's PRs. A PR waiting for you moves on by itself once its checks pass, its conflict disappears or someone pushes a new version.
+- A review is a conversation. Every remark, also a suggestion, opens its own thread at the line of code in the PR. The Developer answers each one ("fixed" with the commit, or "not changing" with reasons), and the Reviewer accepts the answer or says what is still missing. The PR is ready only when all threads are resolved. If the agents don't agree within the round limit, you get both positions; decide in KAO, with a comment in the thread, or by resolving it on GitHub. The task shows the whole conversation under "Review". On your own PRs suggestions don't hold anything.
+- The Reviewer does not run tests. It gets the results and full logs of the checks, reads the tests, and lists in its summary what it verified.
 - By default only you merge. In **Automation → Merging** you can let the team merge its own PRs: all checks have to pass, the exact version has to be approved, and changes to the listed files (deployment, workflows, migrations…) still wait for you.
 - KAO never merges your PRs and never deploys to production.
 

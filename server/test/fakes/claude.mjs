@@ -11,6 +11,11 @@ const f = `${dir}/claude/${role}.json`;
 const q = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : [];
 const step = q.shift() ?? { fail: `brak scenariusza dla ${role}` };
 writeFileSync(f, JSON.stringify(q));
+// Unless a scenario says otherwise, every remark gets an answer: fixed by the author, judged like the whole review.
+const ids = (prompt.match(/^Remarks to answer: (.+)$/m)?.[1] ?? "").split(", ").filter(Boolean).map(Number);
+if (step.out?.verdict) step.out.checked ??= [];
+if (step.out?.verdict) step.out.threads ??= ids.map((id) => ({ id, resolved: step.out.verdict === "approve", comment: "ocena" }));
+else if (step.out?.status) step.out.replies ??= ids.map((id) => ({ id, action: "fixed", comment: "poprawione" }));
 const emit = (e) => process.stdout.write(JSON.stringify(e) + "\n");
 if (step.sleep) await new Promise((r) => setTimeout(r, step.sleep));
 if (step.limit) {
