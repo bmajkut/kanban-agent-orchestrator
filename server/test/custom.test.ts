@@ -33,13 +33,13 @@ test("agent blokujący: wspólna runda uwag, usunięcie przestaje blokować", as
   script("Triage", { out: TRIAGE_OK });
   script("Developer", { commit: "1.txt", out: DONE }, { commit: "2.txt", out: DONE });
   script("Reviewer", { out: CHANGES }, { out: APPROVE });
-  script("Security", { out: { ...CHANGES, summary: "dziura" } });
+  script("Security", { out: { ...CHANGES, findings: [{ severity: "blocking", comment: "dziura" }] } });
   script("Gadula", { out: CHANGES }, { out: CHANGES });
   await step();
   await step();
   assert.equal(task("Zmiana").rounds, 1);
-  assert.match(calls("Developer")[1].prompt, /dziura/);
-  assert.match(calls("Developer")[1].prompt, /Reviewer/);
+  assert.match(calls("Developer")[1].prompt, /from Security[\s\S]*dziura/);
+  assert.match(calls("Developer")[1].prompt, /from Reviewer/);
   await good("PATCH", `/agents/${sec.id}`, { enabled: true });
   script("Security", { fail: "awaria" });
   await step();

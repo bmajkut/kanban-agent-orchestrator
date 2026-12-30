@@ -42,7 +42,8 @@ export interface GhIssue {
   comments: IssueComment[];
   labels: string[];
 }
-export type Checks = "none" | "pending" | "success" | "failure";
+// "blocked" = CI never started the jobs (billing, spending limit, no runner), so the result says nothing about the code.
+export type Checks = "none" | "pending" | "success" | "failure" | "blocked";
 export interface GhPr {
   number: number;
   title: string;
@@ -57,6 +58,7 @@ export interface GhPr {
   mergeable: boolean; // false also while GitHub is still working it out
   checks: Checks;
   failedChecks: { name: string; url: string }[];
+  allChecks: { name: string; url: string; result: string }[];
   state: "open" | "merged" | "closed";
   labels: string[];
 }
@@ -105,6 +107,7 @@ const toPr = (p: any): GhPr => {
     mergeable: p.mergeable === "MERGEABLE",
     checks,
     failedChecks: failed,
+    allChecks: (p.statusCheckRollup ?? []).map((c: any) => ({ name: c.name ?? c.context ?? "check", url: c.detailsUrl ?? c.targetUrl ?? "", result: String(c.conclusion || c.state || c.status || "unknown").toLowerCase() })),
     state: String(p.state).toLowerCase() as GhPr["state"],
     labels: toLabels(p),
   };
@@ -155,6 +158,50 @@ export async function commentOnce(cwd: string, repo: string, kind: "issue" | "pr
   await gh(cwd, [kind, "comment", String(n), "-R", repo, "--body-file", "-"], signed(body, role, jobId, part));
 }
 
+/* ---------------- Review threads ---------------- */
+
+export interface GhThread {
+  id: string;
+  resolved: boolean;
+  comments: { id: number; body: string; author: string }[];
+}
+const THREADS = `query($owner:String!,$name:String!,$n:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$n){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(first:100){nodes{databaseId body author{login}}}}}}}}`;
+export async function reviewThreads(cwd: string, repo: string, n: number): Promise<GhThread[]> {
+  const [owner, name] = repo.split("/");
+  const out: GhThread[] = [];
+  for (let after: string | null = null; ; ) {
+    const r: any = await json(cwd, ["api", "graphql", "-f", `query=${THREADS}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${n}`, ...(after ? ["-f", `after=${after}`] : [])]);
+    const page = r.data.repository.pullRequest.reviewThreads;
+    for (const t of page.nodes) out.push({ id: t.id, resolved: t.isResolved, comments: t.comments.nodes.map((c: any) => ({ id: c.databaseId, body: c.body ?? "", author: c.author?.login ?? "" })) });
+    if (!page.pageInfo.hasNextPage) return out;
+    after = page.pageInfo.endCursor;
+  }
+}
+
+const post = async (cwd: string, path: string, body: unknown) => JSON.parse(await gh(cwd, ["api", "-X", "POST", path, "--input", "-"], JSON.stringify(body)));
+// GitHub accepts only lines and files that are part of the diff. Otherwise the thread goes to the file, or to the
+// first changed file, and names the place in its text, so that every remark can be answered and resolved.
+export async function openThread(cwd: string, repo: string, n: number, o: { sha: string; file?: string; line?: number; body: string; role: string; jobId: string; part: string }): Promise<number> {
+  const path = `repos/${repo}/pulls/${n}/comments`;
+  const refused = (e: any) => {
+    if (!/HTTP 422/.test(e.message)) throw e;
+    return null;
+  };
+  const at = (where: object, note = "") => post(cwd, path, { commit_id: o.sha, ...where, body: signed(note + o.body, o.role, o.jobId, o.part) });
+  const place = o.file ? `\`${o.file}${o.line ? `:${o.line}` : ""}\`\n\n` : "";
+  let r = o.file && o.line ? await at({ path: o.file, line: o.line, side: "RIGHT" }).catch(refused) : null;
+  if (!r && o.file) r = await at({ path: o.file, subject_type: "file" }, o.line ? place : "").catch(refused);
+  if (!r) {
+    const [first] = await json(cwd, ["api", `repos/${repo}/pulls/${n}/files?per_page=1`]);
+    r = await at({ path: first.filename, subject_type: "file" }, place);
+  }
+  return r.id;
+}
+export const replyToThread = (cwd: string, repo: string, n: number, commentId: number, body: string, role: string, jobId: string, part: string) =>
+  post(cwd, `repos/${repo}/pulls/${n}/comments/${commentId}/replies`, { body: signed(body, role, jobId, part) });
+export const resolveThread = (cwd: string, id: string) =>
+  gh(cwd, ["api", "graphql", "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}", "-f", `id=${id}`]);
+
 export async function createIssueOnce(cwd: string, repo: string, title: string, body: string, role: string, jobId: string, part: string) {
   const recent = await json(cwd, ["issue", "list", "-R", repo, "--state", "all", "--limit", "100", "--json", "number,body"]);
   if (recent.some((i: any) => i.body?.includes(jobMarker(jobId, part)))) return;
@@ -194,15 +241,51 @@ export async function createPrereleaseOnce(cwd: string, repo: string, version: s
   }
 }
 
+// Why CI did not run at all, or null when at least one check really ran and failed.
+// A job without a single step never reached a runner. Finished jobs do not change, so each one is looked up once.
+const notStarted = new Map<string, string | null>();
+export async function whyNotStarted(cwd: string, repo: string, failed: { url: string }[]): Promise<string | null> {
+  let why = "";
+  for (const { url } of failed) {
+    const id = url.match(/\/actions\/runs\/\d+\/job\/(\d+)/)?.[1];
+    if (!id) return null; // not GitHub Actions
+    const key = `${repo}:${id}`;
+    if (!notStarted.has(key)) {
+      const job = await json(cwd, ["api", `repos/${repo}/actions/jobs/${id}`]);
+      const notes = job.steps?.length ? null : await json(cwd, ["api", `repos/${repo}/check-runs/${id}/annotations`]);
+      notStarted.set(key, notes && (notes.map((n: any) => n.message).filter(Boolean).join(" ") || "GitHub gave no reason"));
+    }
+    const reason = notStarted.get(key)!;
+    if (reason === null) return null;
+    why ||= reason;
+  }
+  return why || null;
+}
+
+const runIds = (failed: { url: string }[]) => [...new Set(failed.map((f) => f.url.match(/\/runs\/(\d+)/)?.[1]).filter((x) => !!x))] as string[];
+export async function rerunFailed(cwd: string, repo: string, failed: { url: string }[]): Promise<void> {
+  for (const id of runIds(failed)) await gh(cwd, ["run", "rerun", id, "-R", repo, "--failed"]);
+}
+
+// Full logs of the checks that ran, so the reviewer can see which tests passed.
+export async function checkLogs(cwd: string, repo: string, checks: GhPr["allChecks"]): Promise<{ id: string; log: string }[]> {
+  const out: { id: string; log: string }[] = [];
+  for (const id of runIds(checks.filter((c) => !["skipped", "neutral"].includes(c.result))).slice(0, 5)) {
+    const log = await gh(cwd, ["run", "view", id, "-R", repo, "--log"]).catch((e) => `The log could not be read: ${e.message}`);
+    out.push({ id, log: log.slice(-5_000_000).replace(/\x1b\[[\d;]*m/g, "") || "The log is empty." });
+  }
+  return out;
+}
+
 // Końcówka logów nieudanych checków z GitHub Actions — kontekst do poprawek.
 export async function failedLogs(cwd: string, repo: string, failed: { name: string; url: string }[]): Promise<string> {
-  const runs = [...new Set(failed.map((f) => f.url.match(/\/runs\/(\d+)/)?.[1]).filter(Boolean))].slice(0, 3) as string[];
+  const runs = runIds(failed).slice(0, 3);
   let out = "";
   for (const id of runs) {
     try {
       out += `\n--- run ${id} ---\n${(await gh(cwd, ["run", "view", id, "-R", repo, "--log-failed"])).slice(-8000)}`;
-    } catch {
-      /* logi niedostępne */
+    } catch (e: any) {
+      out += `\n--- run ${id}: the log could not be read (${e.message}) ---`;
     }
   }
   return out;

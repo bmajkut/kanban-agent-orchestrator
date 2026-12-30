@@ -22,6 +22,25 @@ else if (k === "api" && /\/labels$/.test(opt("POST") ?? "")) {
   const n = Number(opt("POST").match(/issues\/(\d+)\/labels$/)[1]);
   ([...s.issues, ...s.prs].find((x) => x.number === n).labels ??= []).push({ name: opt("-f").replace("labels[]=", "") });
   save();
+} else if (k === "api" && /\/actions\/jobs\//.test(v)) out({ steps: s.ci?.[v.split("/").at(-1)] ? [] : [{ name: "test" }] });
+else if (k === "api" && /\/annotations$/.test(v)) out([{ message: s.ci[v.split("/").at(-2)] }]);
+else if (k === "run") { if (v === "rerun") { (s.reruns ??= []).push(a[2]); save(); } else out(a.includes("--log") ? "full log: 12 passed" : "log: expected 1, got 2"); }
+else if (k === "api" && v === "graphql") {
+  const o = Object.fromEntries(a.flatMap((x, i) => (x === "-f" || x === "-F" ? [[a[i + 1].split("=")[0], a[i + 1].slice(a[i + 1].indexOf("=") + 1)]] : [])));
+  if (o.query.startsWith("mutation")) { s.prs.flatMap((p) => p.threads ?? []).find((t) => t.id === o.id).isResolved = true; save(); out({}); }
+  else { // pages of one thread, to exercise paging
+    const l = s.prs.find((p) => p.number === Number(o.n)).threads ?? [], i = Number(o.after ?? 0);
+    out({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: i + 1 < l.length, endCursor: String(i + 1) }, nodes: l.slice(i, i + 1).map((t) => ({ ...t, comments: { nodes: t.comments } })) } } } } });
+  }
+} else if (k === "api" && /\/files\?/.test(v)) out([{ filename: "first.txt" }]);
+else if (k === "api" && /\/pulls\/\d+\/comments/.test(opt("POST") ?? "")) {
+  const [, n, , id] = opt("POST").match(/pulls\/(\d+)\/comments(\/(\d+)\/replies)?$/), b = JSON.parse(stdin());
+  if (s.threadFail) { process.stderr.write(s.threadFail); process.exit(1); }
+  if ((b.line ?? 0) > 100 || b.path === "outside.txt") { process.stderr.write("gh: Validation Failed (HTTP 422)"); process.exit(1); }
+  const p = s.prs.find((x) => x.number === Number(n)), c = { databaseId: s.next++, body: b.body, author: { login: "me" } };
+  if (id) p.threads.find((t) => t.comments[0].databaseId === Number(id)).comments.push(c);
+  else (p.threads ??= []).push({ id: `T${s.next++}`, isResolved: false, path: b.path, line: b.line ?? null, comments: [c] });
+  save(); out({ id: c.databaseId });
 } else if (k === "api") out("me\n");
 else if (v === "list") {
   let l = k === "issue" ? s.issues : s.prs.map(pr);

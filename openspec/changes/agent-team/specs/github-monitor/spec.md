@@ -87,3 +87,22 @@ System SHALL wiązać PR Developera z taskiem, z którego powstał, oraz tworzy�
 #### Scenario: PR zamknięty bez merge
 - **WHEN** użytkownik zamyka PR bez merge
 - **THEN** task zostaje oznaczony „czeka na mnie” i agent nie otwiera PR ponownie
+
+### Requirement: Opieka nad PR do merge
+System SHALL reagować na zmiany stanu PR aż do merge lub zamknięcia, także gdy task czeka na użytkownika. System MUST odróżniać błąd kodu od CI, które w ogóle nie wystartowało. PR bez zielonych checków MUST NOT być mergowany automatycznie.
+
+#### Scenario: CI nie wystartowało
+- **WHEN** wszystkie nieudane checki nie wykonały żadnego kroku (np. problem z płatnością na GitHubie)
+- **THEN** PR trafia do review zamiast do poprawek, powód jest widoczny na tasku, a checki PR-a zespołu są ponawiane po 1, 2, 4, a potem co 6 godzin
+
+#### Scenario: Checki trwają zbyt długo
+- **WHEN** checki nie kończą się w ciągu 30 minut
+- **THEN** review startuje bez czekania na nie
+
+#### Scenario: Konflikt z główną gałęzią
+- **WHEN** PR w review lub czekający na merge zaczyna kolidować z główną gałęzią
+- **THEN** Developer rozwiązuje konflikt, nie zużywa to limitu rund, a nowa wersja przechodzi ponowne review
+
+#### Scenario: Przyczyna czekania zniknęła
+- **WHEN** task czeka na użytkownika, a checki przeszły, konflikt zniknął, pojawiła się nowa wersja lub PR otwarto ponownie
+- **THEN** task sam wraca do review, chyba że użytkownik przejął sesję

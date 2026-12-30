@@ -38,14 +38,34 @@ System SHALL po udanej akcji Developera wypchnąć gałąź i utworzyć draft PR
 - **THEN** PR nie powstaje, a task czeka na użytkownika z podaną przyczyną
 
 ### Requirement: Review i poprawki
-System SHALL zlecać review każdej nowej wersji PR po zakończeniu checków. Uwagi blokujące, błędne checki i konflikt MUST wracać do agenta, który otworzył PR, w tej samej sesji, do limitu rund.
+System SHALL zlecać review każdej nowej wersji PR po zakończeniu checków. Uwagi, błędne checki i konflikt MUST wracać do agenta, który otworzył PR, w tej samej sesji, do limitu rund. Reviewer SHALL dostawać wyniki i logi checków oraz opisywać, co sprawdził.
 
 #### Scenario: Uwagi blokujące
 - **WHEN** Reviewer zwraca uwagi blokujące
 - **THEN** system publikuje je na PR i zleca Developerowi poprawki
 
+#### Scenario: Rozmowa o uwadze
+- **WHEN** Reviewer zgłasza uwagę, także niebędącą blokującą
+- **THEN** powstaje osobny wątek na PR, Developer odpowiada na niego poprawką albo uzasadnieniem, a Reviewer zamyka wątek lub pisze, czego brakuje
+
+#### Scenario: Otwarte wątki
+- **WHEN** PR zespołu ma otwarty wątek agenta, którego zgoda się liczy
+- **THEN** PR nie jest gotowy do merge
+
+#### Scenario: Odmowa zmian bez nowego commita
+- **WHEN** Developer uzasadnia, że niczego nie zmienia
+- **THEN** Reviewer ocenia odpowiedzi dla tej samej wersji PR
+
+#### Scenario: Pominięta uwaga
+- **WHEN** agent kończy pracę bez odpowiedzi na którąś z uwag
+- **THEN** wynik nie jest publikowany, a akcja jest ponawiana
+
+#### Scenario: Brak zgody
+- **WHEN** agenci nie dochodzą do porozumienia w limicie rund
+- **THEN** task czeka na użytkownika ze stanowiskami obu stron, a rozstrzyga jego decyzja w KAO, komentarz w wątku lub zamknięcie wątku na GitHubie
+
 #### Scenario: Review bez uwag
-- **WHEN** Reviewer i włączeni agenci blokujący nie mają uwag blokujących, a checki przeszły
+- **WHEN** Reviewer i włączeni agenci blokujący nie mają otwartych uwag, a checki przeszły
 - **THEN** PR przestaje być draftem, a task czeka na merge użytkownika
 
 #### Scenario: Nowy commit w trakcie review

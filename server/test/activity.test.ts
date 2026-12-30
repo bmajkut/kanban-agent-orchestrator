@@ -47,7 +47,7 @@ test("przy włączaniu użytkownik decyduje o istniejących issues i PR-ach", as
   assert.match(body, /Na razie nie trafia do realizacji/);
   assert.match(body, /Czego potrzeba:\*\* przykład/);
   assert.doesNotMatch(body, /Not planned|What is needed/);
-  assert.match(pr(left).comments[0].body, /bez uwag blokujących[\s\S]*Wersja: /);
+  assert.match(pr(left).comments[0].body, /Reviewer: bez uwag\n[\s\S]*Wersja: /);
 });
 
 test("gałąź po review znika lokalnie, a workspace można wznowić", async () => {
