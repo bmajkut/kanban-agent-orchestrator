@@ -18,6 +18,7 @@ agent-board runs as a **pm2** service, listening only on `127.0.0.1:3001`, while
                                                   bind 127.0.0.1:3001
                                                   ├─ /            frontend (server/public)
                                                   ├─ /api         REST
+                                                  ├─ /mcp         MCP server for Claude
                                                   ├─ /ws          terminal (WebSocket/PTY)
                                                   └─ /ws/events   live agent statuses (WebSocket)
   LAN / public internet → cannot reach it (loopback + no bind on 0.0.0.0)

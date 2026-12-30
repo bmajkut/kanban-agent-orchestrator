@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { api } from "./routes/api.ts";
+import { mcp } from "./mcp/server.ts";
 import { agentRunner, type TerminalClient } from "./agent/agentRunner.ts";
 import { PORT, HOST } from "./config.ts";
 import { db } from "./db/index.ts";
@@ -32,6 +33,7 @@ for (const p of db.select().from(projects).all()) {
 const app = new Hono();
 
 app.route("/api", api);
+app.route("/mcp", mcp);
 app.get("/health", (c) => c.json({ ok: true }));
 
 // Serve the built frontend (production). Absolute paths — resilient to cwd (npx).

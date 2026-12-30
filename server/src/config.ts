@@ -45,3 +45,9 @@ export const IDLE_STOP_MS = Math.max(0, Number(process.env.AGENT_BOARD_IDLE_STOP
 // Enabled by default; disable with AGENT_BOARD_YOLO=false.
 export const YOLO = process.env.AGENT_BOARD_YOLO !== "false";
 
+// Host names (no port, comma-separated) accepted on /mcp besides localhost, e.g. this machine's
+// tailnet name when the MCP client runs on another device.
+export const MCP_ALLOWED_HOSTS = (process.env.AGENT_BOARD_MCP_ALLOWED_HOSTS || "")
+  .split(",")
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);

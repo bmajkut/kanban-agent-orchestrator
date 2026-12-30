@@ -79,6 +79,20 @@ issue → Triage → task → Developer → draft PR → Reviewer ⇄ rework →
 
 Tests: `npm test` (fake `gh` and `claude`, separate database).
 
+## MCP server
+
+The server also speaks MCP (Streamable HTTP) at `/mcp`, so Claude can manage projects and tasks. To connect Claude Code on the same machine:
+
+```bash
+claude mcp add --transport http --scope user kao http://127.0.0.1:3001/mcp
+```
+
+- Projects: `list_projects`, `create_project`, `update_project`, `list_stages`
+- Tasks: `list_tasks`, `get_task`, `create_task`, `update_task`, `move_task`
+- Workspaces (read-only): `list_workspaces`
+
+Deleting and starting workspaces are deliberately left out. From another device on the tailnet use `http://<machine>/mcp` and add the host name from that address to `AGENT_BOARD_MCP_ALLOWED_HOSTS`; other hosts get a 403.
+
 ## Configuration (env)
 
 | Variable | Default | Description |
@@ -91,6 +105,7 @@ Tests: `npm test` (fake `gh` and `claude`, separate database).
 | `AGENT_BOARD_SCRATCH_DIR` | `<data dir>/scratch` | folders of workspaces without a repository |
 | `AGENT_BOARD_LOG_CAP_MB` | `2` | terminal history kept per workspace (older output is pruned) |
 | `AGENT_BOARD_IDLE_STOP_HOURS` | `24` | stop agents (that can resume) after this long without activity; `0` = never |
+| `AGENT_BOARD_MCP_ALLOWED_HOSTS` | — | extra host names accepted on `/mcp` (comma-separated, no port); localhost always works |
 
 ---
 
