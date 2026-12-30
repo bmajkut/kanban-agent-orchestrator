@@ -124,7 +124,7 @@ test("przejęcie sesji zatrzymuje agenta i blokuje jego dalsze akcje", async () 
   await until(() => calls("Developer").some((c) => c.prompt.includes("Przejmij mnie")));
   const t = task("Przejmij mnie");
   const w = db.select().from(workspaces).where(eq(workspaces.taskId, t.id)).get()!;
-  await assert.rejects(agentRunner.startOrResume(w.id), /agent action is running/);
+  await assert.rejects(agentRunner.start(w.id), /agent action is running/);
   await good("POST", `/workspaces/${w.id}/takeover`);
   await s;
   assert.equal(task("Przejmij mnie").autoState, "awaiting_human");

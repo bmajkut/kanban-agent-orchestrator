@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Btn, Modal } from "../ui.tsx";
 
-// Dedicated confirmation modal — replaces window.confirm/prompt.
+// Dedicated confirmation modal — replaces window.confirm/prompt. Esc cancels, Ctrl/Cmd+Enter confirms.
+// `extraActions`: more buttons next to the confirm one (e.g. "Archive anyway" after a refusal).
 export function ConfirmDialog({
   title,
   body,
@@ -11,6 +12,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   children,
+  extraActions,
 }: {
   title: string;
   body?: React.ReactNode;
@@ -20,10 +22,12 @@ export function ConfirmDialog({
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
   children?: React.ReactNode;
+  extraActions?: React.ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
 
   const confirm = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -37,12 +41,14 @@ export function ConfirmDialog({
       title={title}
       size="sm"
       onClose={() => !busy && onCancel()}
+      onSubmit={confirm}
       footer={
         <>
           <Btn className="ml-auto" onClick={onCancel} disabled={busy}>
             {cancelLabel}
           </Btn>
-          <Btn kind={danger ? "destroy" : "primary"} onClick={confirm} disabled={busy}>
+          {extraActions}
+          <Btn kind={danger ? "destroy" : "primary"} onClick={confirm} disabled={busy} title="Ctrl+Enter">
             {busy ? "…" : confirmLabel}
           </Btn>
         </>

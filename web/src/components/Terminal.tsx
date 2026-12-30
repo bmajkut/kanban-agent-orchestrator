@@ -1,8 +1,17 @@
-import { useEffect, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import type { SessionState } from "../types.ts";
 
-// Live agent terminal: WebSocket <-> PTY, with server-side buffer replay.
+export interface TerminalHandle {
+  // Sends text as one message (bracketed paste when the agent enabled it), then Enter.
+  submit: (text: string) => void;
+  focus: () => void;
+}
+
+// Live agent terminal: WebSocket <-> PTY, with server-side buffer replay. Binary frames carry the
+// terminal output, text frames JSON control messages (session state). Reconnects on its own
+// (server restart, network blip); connecting never starts an agent.
 //
 // `controlSize` (default true): this terminal fits its box and resizes the PTY to match.
 // With `controlSize={false}` (Monitor tiles that aren't the active one) it never resizes the
@@ -10,29 +19,45 @@ import { FitAddon } from "@xterm/addon-fit";
 // small tile can't squash the agent's TUI for the full-screen view.
 //
 // With `jobId` it shows a team agent's action log (read-only).
-export function Terminal({
-  workspaceId,
-  jobId,
-  controlSize = true,
-  ptySize,
-  onFocus,
-}: {
-  workspaceId?: string;
-  jobId?: string;
-  controlSize?: boolean;
-  ptySize?: { cols: number; rows: number } | null;
-  onFocus?: () => void;
-}) {
+export const Terminal = forwardRef<
+  TerminalHandle,
+  {
+    workspaceId?: string;
+    jobId?: string;
+    controlSize?: boolean;
+    ptySize?: { cols: number; rows: number } | null;
+    onFocus?: () => void;
+    onState?: (s: SessionState) => void;
+    onConnection?: (connected: boolean) => void;
+  }
+>(function Terminal({ workspaceId, jobId, controlSize = true, ptySize, onFocus, onState, onConnection }, ref) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const termRef = useRef<XTerm | null>(null);
+  const el = useRef<HTMLDivElement>(null);
+  const handle = useRef<{ term: XTerm; send: (msg: object) => void } | null>(null);
   const controlRef = useRef(controlSize);
   const sizeRef = useRef(ptySize);
   const layoutRef = useRef<() => void>(() => {});
   sizeRef.current = ptySize;
+  const cbs = useRef({ onState, onConnection });
+  cbs.current = { onState, onConnection };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      submit: (text) => {
+        const h = handle.current;
+        if (!h) return;
+        h.term.paste(text);
+        // Separately, so TUIs that treat a pasted newline as text still get a real Enter.
+        setTimeout(() => h.send({ type: "input", data: "\r" }), 150);
+      },
+      focus: () => handle.current?.term.focus(),
+    }),
+    [],
+  );
 
   useEffect(() => {
-    if (!ref.current || !boxRef.current) return;
+    if (!el.current || !boxRef.current) return;
     const term = new XTerm({
       fontFamily: "JetBrains Mono, monospace",
       fontSize: 13,
@@ -40,69 +65,108 @@ export function Terminal({
       cursorBlink: true,
       scrollback: 5000,
     });
-    termRef.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.open(ref.current);
+    term.open(el.current);
 
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws?${jobId ? `jobId=${jobId}` : `workspaceId=${workspaceId}`}`);
-
-    const sendResize = () => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    let ws: WebSocket | null = null;
+    let disposed = false;
+    let retry = 0;
+    let retryTimer: number | undefined;
+    const send = (msg: object) => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
     };
+    const sendResize = () => send({ type: "resize", cols: term.cols, rows: term.rows });
+    handle.current = { term, send };
 
     // Lay out for the current mode: fit + resize the PTY, or mirror the PTY size and scale.
     const layout = () => {
-      const el = ref.current;
+      const inner = el.current;
       const box = boxRef.current;
-      if (!el || !box) return;
+      if (!inner || !box) return;
       try {
         if (controlRef.current) {
-          el.style.transform = "";
-          el.style.width = "100%";
-          el.style.height = "100%";
+          inner.style.transform = "";
+          inner.style.width = "100%";
+          inner.style.height = "100%";
           fit.fit();
           sendResize();
         } else {
           const size = sizeRef.current;
           if (size && (term.cols !== size.cols || term.rows !== size.rows)) term.resize(size.cols, size.rows);
-          const screen = el.querySelector(".xterm-screen") as HTMLElement | null;
+          const screen = inner.querySelector(".xterm-screen") as HTMLElement | null;
           const w = screen?.offsetWidth || box.clientWidth;
           const h = screen?.offsetHeight || box.clientHeight;
-          el.style.width = `${w}px`;
-          el.style.height = `${h}px`;
+          inner.style.width = `${w}px`;
+          inner.style.height = `${h}px`;
           const scale = Math.min(1, box.clientWidth / w, box.clientHeight / h);
-          el.style.transformOrigin = "top left";
-          el.style.transform = `scale(${scale})`;
+          inner.style.transformOrigin = "top left";
+          inner.style.transform = `scale(${scale})`;
         }
       } catch {
-        /* noop — e.g. renderer not ready yet */
+        /* not visible yet / renderer not ready */
       }
     };
     layoutRef.current = layout;
     layout();
 
-    ws.onopen = () => {
-      if (controlRef.current) sendResize();
+    const connect = () => {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const query = jobId ? `jobId=${encodeURIComponent(jobId)}` : `workspaceId=${encodeURIComponent(workspaceId ?? "")}`;
+      const sock = new WebSocket(`${proto}://${location.host}/ws?${query}`);
+      sock.binaryType = "arraybuffer";
+      ws = sock;
+      let fresh = true;
+      let live: boolean | null = null;
+      sock.onopen = () => {
+        retry = 0;
+        cbs.current.onConnection?.(true);
+        if (controlRef.current) sendResize();
+      };
+      sock.onmessage = (e) => {
+        // Every (re)connection replays the screen from scratch.
+        if (fresh) {
+          term.reset();
+          fresh = false;
+        }
+        if (typeof e.data !== "string") {
+          term.write(new Uint8Array(e.data));
+          return;
+        }
+        let msg: any;
+        try {
+          msg = JSON.parse(e.data);
+        } catch {
+          return;
+        }
+        if (msg.type !== "state") return;
+        // A new agent session started while watching — its UI draws on a clean screen.
+        if (live === false && msg.live) term.reset();
+        live = msg.live;
+        cbs.current.onState?.(msg as SessionState);
+      };
+      sock.onclose = () => {
+        if (disposed) return;
+        cbs.current.onConnection?.(false);
+        retryTimer = window.setTimeout(connect, Math.min(10_000, 500 * 2 ** retry++));
+      };
     };
-    ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
+    connect();
 
-    const dataSub = term.onData((data) => {
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: "input", data }));
-    });
-
+    const dataSub = term.onData((data) => send({ type: "input", data }));
     const ro = new ResizeObserver(() => layout());
     ro.observe(boxRef.current);
     window.addEventListener("resize", layout);
 
     return () => {
+      disposed = true;
+      clearTimeout(retryTimer);
       ro.disconnect();
       window.removeEventListener("resize", layout);
       dataSub.dispose();
-      ws.close();
+      ws?.close();
       term.dispose();
-      termRef.current = null;
+      handle.current = null;
     };
   }, [workspaceId, jobId]);
 
@@ -110,12 +174,12 @@ export function Terminal({
   useEffect(() => {
     controlRef.current = controlSize;
     layoutRef.current();
-    if (controlSize) termRef.current?.focus();
+    if (controlSize) handle.current?.term.focus();
   }, [controlSize, ptySize?.cols, ptySize?.rows]);
 
   return (
     <div ref={boxRef} className="h-full w-full overflow-hidden bg-bg p-1" onMouseDown={onFocus}>
-      <div ref={ref} className="h-full w-full" />
+      <div ref={el} className="h-full w-full" />
     </div>
   );
-}
+});

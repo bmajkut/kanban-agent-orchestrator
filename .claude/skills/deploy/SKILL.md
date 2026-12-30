@@ -36,7 +36,7 @@ npm ci                  # compiles node-pty / better-sqlite3; also installs tsx 
 npm run build           # frontend → server/public
 pm2 startOrReload ecosystem.config.cjs
 ```
-Note: fork-mode reload = a brief restart. Live terminal sessions (in-memory PTY) drop, but `agent_session_id` and logs live in the DB — on reconnect the terminal resumes via `--resume`.
+Note: fork-mode reload = a brief restart that stops every running agent (pm2 sends a `shutdown` message; the server kills each agent's process tree first). Conversation ids and logs live in the DB — agents don't restart by themselves; each workspace offers **Resume conversation**. Before a restart, check with the user whether agents are mid-task (`GET /api/workspaces` → `live: true`, `runtimeStatus: "running"`).
 
 > First deployment of a version with the agent team: back up the database first, then check `gh auth status` (DEPLOY.md → "Agent team").
 

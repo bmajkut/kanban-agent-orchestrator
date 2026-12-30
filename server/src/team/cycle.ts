@@ -340,7 +340,8 @@ export async function tidyWorkspaces(taskId: string, includeDev: boolean, onlyId
     const dev = w.agentAction === "develop";
     if ((dev && !includeDev) || w.takenOver || agentRunner.isAlive(w.id) || isLocked(w.id)) continue;
     if (dev && (await gitSvc.isDirty(w.worktreePath).catch(() => true))) continue;
-    await archiveWorkspace(w.id)
+    // Reviews, tests and releases leave nothing worth keeping in their folders.
+    await archiveWorkspace(w.id, { force: !dev })
       .then(() => releaseAgentBranch(w.id))
       .catch((e) => console.warn(`[team] archiving ${w.id}: ${e.message}`));
   }

@@ -8,6 +8,7 @@ import { agentJobs, agents, githubIssues, projectAutomation, tasks, workspaces, 
 import { YOLO, WORKTREES_SUBDIR } from "../config.ts";
 import * as gitSvc from "../git/gitService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { emitBoardEvent } from "../events.ts";
 import { killAllNow, killOrphan, projectEnv, runHeadless } from "../agent/headlessRunner.ts";
 import { isLocked } from "../agent/sessionLocks.ts";
 import { createAgentWorkspace, getWs, releaseAgentBranch, resumeWorkspace } from "../services/workspaceService.ts";
@@ -361,7 +362,10 @@ async function execute(jobId: string): Promise<void> {
     const existing = p.workspace ? getWs(p.workspace.id).agentSessionId : job.sessionId;
     const sessionId = existing ?? randomUUID();
     patchJob(jobId, { sessionId });
-    if (p.workspace) db.update(workspaces).set({ agentSessionId: sessionId, runtimeStatus: "running" }).where(eq(workspaces.id, p.workspace.id)).run();
+    if (p.workspace) {
+      db.update(workspaces).set({ agentSessionId: sessionId, runtimeStatus: "running" }).where(eq(workspaces.id, p.workspace.id)).run();
+      emitBoardEvent({ type: "changed" });
+    }
     const wsId = p.workspace?.id ?? null;
     if (job.attempts > 1) noteStep(jobId, "attempt", `Attempt ${job.attempts}`);
     appendLog(jobId, wsId, `\x1b[1m── ${c.agent.name}: ${job.kind} (attempt ${job.attempts}) ──\x1b[0m\n`);
@@ -385,7 +389,10 @@ async function execute(jobId: string): Promise<void> {
       onStart: (pid) => patchJob(jobId, { pid }),
     });
     if (shuttingDown) return;
-    if (wsId) db.update(workspaces).set({ runtimeStatus: "exited" }).where(eq(workspaces.id, wsId)).run();
+    if (wsId) {
+      db.update(workspaces).set({ runtimeStatus: "exited" }).where(eq(workspaces.id, wsId)).run();
+      emitBoardEvent({ type: "changed" });
+    }
     if (!alive()) return;
     if (!r.ok) {
       appendLog(jobId, wsId, `\x1b[31m[error] ${r.error}\x1b[0m\n`);
@@ -686,6 +693,7 @@ export async function decide(taskId: string, action: "resume" | "finish", commen
     agentRunner.stop(w.id);
     db.update(workspaces).set({ takenOver: false }).where(eq(workspaces.id, w.id)).run();
   }
+  if (taken.length) emitBoardEvent({ type: "changed" });
   if (action === "finish") {
     cancelJobs(eq(agentJobs.taskId, taskId), "finished by the user");
     setState(taskId, "closed");
@@ -741,6 +749,7 @@ export async function takeOver(workspaceId: string): Promise<void> {
   if (isLocked(workspaceId)) throw new Error("the agent is still stopping — try again in a moment");
   if (w.status === "archived") await resumeWorkspace(w.id);
   db.update(workspaces).set({ takenOver: true }).where(eq(workspaces.id, w.id)).run();
+  emitBoardEvent({ type: "changed" });
 }
 
 /* ---------------- Harmonogram ---------------- */
@@ -818,13 +827,12 @@ export function startDispatcher(onActive: () => void): void {
     tick();
   };
   void tryStart();
-  for (const sig of ["SIGTERM", "SIGINT"] as const) {
-    process.on(sig, () => {
-      shuttingDown = true;
-      killAllNow();
-      process.exit(0);
-    });
-  }
+}
+
+// Part of the server's shutdown (signals and pm2's 'shutdown' message): no new work, running actions killed.
+export function stopDispatcher(): void {
+  shuttingDown = true;
+  killAllNow();
 }
 
 export const activateForTests = () => void (active = true);

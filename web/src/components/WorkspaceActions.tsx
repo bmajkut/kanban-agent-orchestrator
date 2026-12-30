@@ -1,103 +1,218 @@
-import { useState } from "react";
-import { api } from "../api.ts";
+import { createContext, useContext, useMemo, useState } from "react";
+import { api, ApiError } from "../api.ts";
+import { notifyChanged } from "../store.ts";
 import type { Workspace } from "../types.ts";
+import { Btn, ErrorBox, toast } from "../ui.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
-import { WorkspaceActionsMenu } from "./WorkspaceActionsMenu.tsx";
 
-// Archive / Resume / Delete for workspaces: the "..." menu plus its confirmation dialogs, in one
-// hook so the top-bar Workspaces menu, the task panel and the full-screen task view share them.
-export function useWorkspaceActions({
-  onChanged,
-  onError,
-  onDeleted,
-}: {
-  onChanged: () => void | Promise<void>;
-  onError?: (message: string) => void;
-  onDeleted?: (w: Workspace) => void;
-}) {
-  const [menuFor, setMenuFor] = useState<string | null>(null);
-  const [target, setTarget] = useState<Workspace | null>(null);
-  const [dialog, setDialog] = useState<"archive" | "delete" | null>(null);
+// Workspace actions + their confirmation dialogs, shared by every place that lists workspaces
+// (top bar, task screen, board, workspace panel).
+interface Actions {
+  start: (w: Workspace, opts?: { fresh?: boolean }) => Promise<void>;
+  stop: (w: Workspace) => Promise<void>;
+  restart: (w: Workspace) => Promise<void>;
+  resume: (w: Workspace) => Promise<void>;
+  archive: (w: Workspace) => void;
+  remove: (w: Workspace, onDeleted?: () => void) => void;
+  // e.g. after a task was moved to its last stage
+  archiveMany: (title: string, items: Workspace[]) => void;
+}
+
+const Ctx = createContext<Actions | null>(null);
+
+export function useWorkspaceActions(): Actions {
+  const ctx = useContext(Ctx);
+  if (!ctx) throw new Error("WorkspaceActionsProvider missing");
+  return ctx;
+}
+
+const report = (e: unknown) => toast(e instanceof Error ? e.message : String(e));
+
+export function WorkspaceActionsProvider({ children }: { children: React.ReactNode }) {
+  const [archiveTarget, setArchiveTarget] = useState<Workspace | null>(null);
+  const [archiveError, setArchiveError] = useState<unknown>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ w: Workspace; onDeleted?: () => void } | null>(null);
   const [deleteBranch, setDeleteBranch] = useState(false);
+  const [bulk, setBulk] = useState<{ title: string; items: Workspace[] } | null>(null);
 
-  const run = async (fn: () => Promise<unknown>) => {
-    try {
-      await fn();
-    } catch (e: any) {
-      onError?.(e.message);
-    }
-    await onChanged();
-  };
-
-  // A plain render function (not a component) so the menu isn't remounted on every render.
-  const renderMenu = (workspace: Workspace, opts: { className?: string; alwaysVisible?: boolean; extraItems?: { label: string; onClick: () => void }[] } = {}) => (
-    <WorkspaceActionsMenu
-      workspace={workspace}
-      className={opts.className}
-      alwaysVisible={opts.alwaysVisible}
-      extraItems={opts.extraItems}
-      open={menuFor === workspace.id}
-      onToggle={() => setMenuFor((cur) => (cur === workspace.id ? null : workspace.id))}
-      onArchive={() => {
-        setTarget(workspace);
-        setDialog("archive");
-        setMenuFor(null);
-      }}
-      onResume={() => {
-        setMenuFor(null);
-        run(() => api.resumeWorkspace(workspace.id));
-      }}
-      onDelete={() => {
-        setTarget(workspace);
+  const actions = useMemo<Actions>(
+    () => ({
+      start: (w, opts) => api.startSession(w.id, opts).then(() => {}, report),
+      stop: (w) => api.stopSession(w.id).then(() => {}, report),
+      restart: (w) => api.restartSession(w.id).then(() => {}, report),
+      resume: async (w) => {
+        try {
+          await api.resumeWorkspace(w.id);
+          notifyChanged();
+          // An agent's workspace stays a preview — its session belongs to the agent until taken over.
+          if (!w.agentId || w.takenOver) await api.startSession(w.id);
+        } catch (e) {
+          report(e);
+        }
+      },
+      archive: (w) => {
+        setArchiveError(null);
+        setArchiveTarget(w);
+      },
+      remove: (w, onDeleted) => {
         setDeleteBranch(false);
-        setDialog("delete");
-        setMenuFor(null);
-      }}
-    />
+        setDeleteTarget({ w, onDeleted });
+      },
+      archiveMany: (title, items) => {
+        if (items.length) setBulk({ title, items });
+      },
+    }),
+    [],
   );
 
-  const close = () => setDialog(null);
-  const dialogs =
-    target && dialog === "archive" ? (
-      <ConfirmDialog
-        title={`Archive workspace "${target.name}"?`}
-        body={
-          <>
-            The worktree will be removed from disk (freeing up space), but the agent conversation history will be kept. You can <b>Resume</b> at any time — the worktree will be recreated on the same branch and the session reattached.
-          </>
-        }
-        confirmLabel="Archive"
-        onCancel={close}
-        onConfirm={async () => {
-          await run(() => api.archiveWorkspace(target.id));
-          close();
-        }}
-      />
-    ) : target && dialog === "delete" ? (
-      <ConfirmDialog
-        danger
-        title={`Delete workspace "${target.name}"?`}
-        body={
-          <>
-            The worktree will be removed from disk, and the agent conversation history (terminal logs + agent session) will be deleted. This action cannot be undone.
-          </>
-        }
-        confirmLabel="Delete workspace"
-        onCancel={close}
-        onConfirm={async () => {
-          await run(() => api.deleteWorkspace(target.id, deleteBranch));
-          onDeleted?.(target);
-          close();
-        }}
-      >
-        <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-bg-panel px-3 py-2.5 text-sm">
-          <input type="checkbox" checked={deleteBranch} onChange={(e) => setDeleteBranch(e.target.checked)} className="h-4 w-4 accent-status-exited" />
-          <span>
-            Also delete branch <span className="font-mono text-text">{target.branch}</span>
-          </span>
-        </label>
-      </ConfirmDialog>
-    ) : null;
+  const doArchive = async (force: boolean) => {
+    if (!archiveTarget) return;
+    try {
+      await api.archiveWorkspace(archiveTarget.id, force);
+      notifyChanged();
+      setArchiveTarget(null);
+    } catch (e) {
+      setArchiveError(e);
+    }
+  };
 
-  return { renderMenu, dialogs };
+  const dirty = archiveError instanceof ApiError && archiveError.code === "DIRTY";
+
+  return (
+    <Ctx.Provider value={actions}>
+      {children}
+
+      {archiveTarget && (
+        <ConfirmDialog
+          title={`Archive workspace "${archiveTarget.name}"?`}
+          body={
+            archiveTarget.kind === "scratch" ? (
+              <>The workspace is hidden from the active lists; its folder and conversation are kept. <b>Resume</b> brings it back.</>
+            ) : (
+              <>
+                The worktree is removed from disk (freeing up space); the branch and the agent conversation are kept. <b>Resume</b> recreates
+                it on the same branch and continues the conversation.
+              </>
+            )
+          }
+          confirmLabel="Archive"
+          onCancel={() => setArchiveTarget(null)}
+          onConfirm={() => doArchive(false)}
+          extraActions={
+            dirty ? (
+              <Btn kind="danger" onClick={() => doArchive(true)}>
+                Archive anyway
+              </Btn>
+            ) : undefined
+          }
+        >
+          {archiveTarget.live && <p className="mb-2 text-sm text-status-waiting">Its agent is running and will be stopped.</p>}
+          <ErrorBox error={archiveError} />
+        </ConfirmDialog>
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          danger
+          title={`Delete workspace "${deleteTarget.w.name}"?`}
+          body={
+            <>
+              {deleteTarget.w.kind === "scratch" ? "Its folder is deleted" : "The worktree is removed from disk"}, and the agent conversation
+              history (terminal logs + the agent's own session) is deleted. This action cannot be undone.
+            </>
+          }
+          confirmLabel="Delete workspace"
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={async () => {
+            try {
+              await api.deleteWorkspace(deleteTarget.w.id, deleteBranch);
+              notifyChanged();
+              deleteTarget.onDeleted?.();
+              setDeleteTarget(null);
+            } catch (e) {
+              report(e);
+            }
+          }}
+        >
+          {deleteTarget.w.kind === "worktree" && deleteTarget.w.branch && (
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-bg-panel px-3 py-2.5 text-sm">
+              <input type="checkbox" checked={deleteBranch} onChange={(e) => setDeleteBranch(e.target.checked)} className="h-4 w-4 accent-status-exited" />
+              <span>
+                Also delete branch <span className="font-mono text-text">{deleteTarget.w.branch}</span>
+              </span>
+            </label>
+          )}
+        </ConfirmDialog>
+      )}
+
+      {bulk && <BulkArchiveDialog title={bulk.title} items={bulk.items} onClose={() => setBulk(null)} />}
+    </Ctx.Provider>
+  );
+}
+
+function BulkArchiveDialog({ title, items, onClose }: { title: string; items: Workspace[]; onClose: () => void }) {
+  const [checked, setChecked] = useState<Record<string, boolean>>(() => Object.fromEntries(items.map((w) => [w.id, true])));
+  const [errors, setErrors] = useState<Record<string, ApiError | Error>>({});
+  const [done, setDone] = useState<Record<string, boolean>>({});
+
+  const archive = async (ids: string[], force = false) => {
+    const nextErrors = { ...errors };
+    const nextDone = { ...done };
+    for (const id of ids) {
+      try {
+        await api.archiveWorkspace(id, force);
+        nextDone[id] = true;
+        delete nextErrors[id];
+      } catch (e: any) {
+        nextErrors[id] = e;
+      }
+    }
+    setErrors(nextErrors);
+    setDone(nextDone);
+    notifyChanged();
+    if (items.every((w) => nextDone[w.id] || !checked[w.id]) && !Object.keys(nextErrors).length) onClose();
+  };
+
+  return (
+    <ConfirmDialog
+      title={title}
+      body="Archiving removes the worktrees from disk and keeps branches and conversations — Resume brings any of them back."
+      confirmLabel="Archive selected"
+      cancelLabel="Keep them"
+      onCancel={onClose}
+      onConfirm={() => archive(items.filter((w) => checked[w.id] && !done[w.id]).map((w) => w.id))}
+    >
+      <div className="space-y-1.5">
+        {items.map((w) => {
+          const err = errors[w.id];
+          const dirty = err instanceof ApiError && err.code === "DIRTY";
+          return (
+            <div key={w.id} className="rounded-lg border border-border bg-bg-panel px-3 py-2 text-sm">
+              <label className="flex cursor-pointer items-center gap-2.5">
+                <input
+                  type="checkbox"
+                  disabled={done[w.id]}
+                  checked={!!checked[w.id] || !!done[w.id]}
+                  onChange={(e) => setChecked((c) => ({ ...c, [w.id]: e.target.checked }))}
+                  className="h-4 w-4 accent-accent"
+                />
+                <span className={`truncate ${done[w.id] ? "text-text-faint line-through" : ""}`}>{w.name}</span>
+                {w.live && !done[w.id] && <span className="ml-auto flex-shrink-0 text-xs text-status-waiting">agent running</span>}
+              </label>
+              {err && (
+                <div className="mt-1.5 flex items-center gap-2 pl-6 text-xs text-status-exited">
+                  <span className="min-w-0 flex-1">{err.message}</span>
+                  {dirty && (
+                    <button onClick={() => archive([w.id], true)} className="flex-shrink-0 underline-offset-2 hover:underline">
+                      Archive anyway
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </ConfirmDialog>
+  );
 }
