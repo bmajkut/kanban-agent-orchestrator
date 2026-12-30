@@ -15,6 +15,8 @@ sqlite.exec(`
     repo_path TEXT NOT NULL,
     default_branch TEXT NOT NULL,
     default_agent_type TEXT NOT NULL DEFAULT 'claude',
+    base_from_remote INTEGER NOT NULL DEFAULT 1,
+    branch_prefix TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
@@ -41,12 +43,14 @@ sqlite.exec(`
     id TEXT PRIMARY KEY,
     task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'worktree',
     branch TEXT NOT NULL,
     worktree_path TEXT,
     base_branch TEXT NOT NULL,
     agent_type TEXT NOT NULL DEFAULT 'claude',
     agent_session_id TEXT,
     runtime_status TEXT NOT NULL DEFAULT 'idle',
+    runtime_status_at INTEGER,
     status TEXT NOT NULL DEFAULT 'active',
     is_primary INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -59,29 +63,36 @@ sqlite.exec(`
     ts INTEGER NOT NULL DEFAULT (unixepoch())
   );
 
+  CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
   CREATE INDEX IF NOT EXISTS idx_workspaces_task ON workspaces(task_id);
   CREATE INDEX IF NOT EXISTS idx_logs_workspace ON terminal_logs(workspace_id);
+  -- "last activity" per workspace (sidebar ordering) and newest-first replay/pruning.
+  CREATE INDEX IF NOT EXISTS idx_logs_ws_ts ON terminal_logs(workspace_id, ts);
+  CREATE INDEX IF NOT EXISTS idx_logs_ws_id ON terminal_logs(workspace_id, id);
 `);
 
-// Light migration: add the priority column if the database predates it.
-const taskCols = sqlite.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
-if (!taskCols.some((c) => c.name === "priority")) {
-  sqlite.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'");
+// Light migrations: add columns missing from databases created by older versions.
+function addColumn(table: string, column: string, ddl: string): boolean {
+  const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (cols.some((c) => c.name === column)) return false;
+  sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  return true;
 }
-// Same for updated_at. ALTER TABLE rejects DEFAULT (unixepoch()), hence 0 + backfill from the creation date.
-if (!taskCols.some((c) => c.name === "updated_at")) {
-  sqlite.transaction(() => {
-    sqlite.exec("ALTER TABLE tasks ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0");
-    sqlite.exec("UPDATE tasks SET updated_at = created_at");
-  })();
-}
-
-// Light migration: add the default_agent_type column if the database predates it.
-const projectCols = sqlite.prepare("PRAGMA table_info(projects)").all() as { name: string }[];
-if (!projectCols.some((c) => c.name === "default_agent_type")) {
-  sqlite.exec("ALTER TABLE projects ADD COLUMN default_agent_type TEXT NOT NULL DEFAULT 'claude'");
-}
+addColumn("tasks", "priority", "TEXT NOT NULL DEFAULT 'medium'");
+// ALTER TABLE rejects DEFAULT (unixepoch()), hence 0 + backfill from the creation date.
+sqlite.transaction(() => {
+  if (addColumn("tasks", "updated_at", "INTEGER NOT NULL DEFAULT 0")) sqlite.exec("UPDATE tasks SET updated_at = created_at");
+})();
+addColumn("projects", "default_agent_type", "TEXT NOT NULL DEFAULT 'claude'");
+addColumn("projects", "base_from_remote", "INTEGER NOT NULL DEFAULT 1");
+addColumn("projects", "branch_prefix", "TEXT NOT NULL DEFAULT ''");
+addColumn("workspaces", "kind", "TEXT NOT NULL DEFAULT 'worktree'");
+addColumn("workspaces", "runtime_status_at", "INTEGER");
 
 // --- Zespół agentów: tabele i kolumny addytywne (stary kod je ignoruje). ---
 sqlite.exec(`
@@ -166,4 +177,4 @@ addColumns("github_issues", { labels: "TEXT" });
 addColumns("project_automation", { label: "TEXT NOT NULL DEFAULT 'kao'", label_issues: "INTEGER NOT NULL DEFAULT 1", label_prs: "INTEGER NOT NULL DEFAULT 1", auto_merge: "TEXT NOT NULL DEFAULT ''", merge_hold: "TEXT NOT NULL DEFAULT '.github/, .claude/, deployment/, migrations/, CLAUDE.md, Dockerfile*, .env*'" });
 
 export const db = drizzle(sqlite, { schema });
-export { schema };
+export { sqlite, schema };

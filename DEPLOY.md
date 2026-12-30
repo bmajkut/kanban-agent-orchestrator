@@ -18,7 +18,8 @@ agent-board runs as a **pm2** service, listening only on `127.0.0.1:3001`, while
                                                   bind 127.0.0.1:3001
                                                   ├─ /            frontend (server/public)
                                                   ├─ /api         REST
-                                                  └─ /ws          terminal (WebSocket/PTY)
+                                                  ├─ /ws          terminal (WebSocket/PTY)
+                                                  └─ /ws/events   live agent statuses (WebSocket)
   LAN / public internet → cannot reach it (loopback + no bind on 0.0.0.0)
 ```
 
@@ -33,7 +34,7 @@ Frontend and backend are a **single origin** — hiding this one process behind 
   (e.g. Debian/Ubuntu: `sudo apt install -y build-essential python3`)
 - `git` (with worktree support) and `claude` (Claude Code CLI) — workspaces start the agent
 - For the agent team: `gh` logged in on the account that runs pm2 (`gh auth status`) and a working `git push` to `origin`
-- Project repositories must already exist on the server at the paths you point the app to (`repo_path`)
+- Project repositories must already exist on the server at the paths you point the app to (`repo_path`) — or a project can have no repository at all (its workspaces are plain folders)
 
 ## First run (bootstrap)
 
@@ -67,8 +68,12 @@ curl -s http://kao.pancake-opah.ts.net/health   # {"ok":true}  (via tailnet, AFT
 npm ci && npm run build
 pm2 startOrReload ecosystem.config.cjs
 ```
-Fork-mode reload = a brief restart. Live terminal sessions (in-memory PTY) drop, but
-`agent_session_id` and logs live in SQLite — reopening the terminal resumes via `--resume`.
+Fork-mode reload = a brief restart. pm2 asks the server to shut down (`shutdown_with_message`),
+and it stops every agent's whole process tree before exiting. Conversation ids and terminal
+history live in SQLite — after the restart, each workspace offers **Resume conversation**
+(agents never start by themselves). On startup the server also trims old terminal history,
+compacts the database when it has a lot of free space, and (on Windows) kills agent processes
+orphaned by a crash.
 
 ## Agent team
 
@@ -96,6 +101,10 @@ passes the upgrade through:
 > Note: `tailscale serve --http=80` serves plaintext within the tailnet; the traffic is still
 > encrypted by WireGuard. If you'd rather have HTTPS/443 with a free cert: `tailscale serve --bg 3001`
 > (defaults to 443) instead of `--http=80`.
+>
+> Browsers only allow **desktop notifications** ("an agent is waiting for you") on HTTPS. Over the
+> http/80 entry point the tab title, tab icon and sound alerts work; desktop notifications need the
+> HTTPS variant above.
 
 ## Rollback
 

@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-import type { Project, Stage, Task, Priority, Workspace, RuntimeStatus } from "../types.ts";
+import { needsAttention, useSeen } from "../attention.ts";
+import { useStore } from "../store.ts";
+import type { Project, Stage, Task, Workspace, RuntimeStatus } from "../types.ts";
 import { GithubLinks, StateBadge } from "../team/Decision.tsx";
 import { TeamColumn } from "../team/TeamColumn.tsx";
 import { isWaiting, teamApi, type Agent, type Automation } from "../team/teamApi.ts";
 import { DEFAULT_SORT, SORT_OPTIONS, sortTasks, useColumnSorts, type ColumnSort, type SortKey } from "../taskSort.ts";
-import { ErrorBanner, Field, Modal, ModalActions, PRIORITIES, STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot } from "../ui.tsx";
+import { STATUS_LABEL, STATUS_TEXT, prioMeta, statusDot, toast } from "../ui.tsx";
+import { NewTaskModal } from "./NewTaskModal.tsx";
+import { useWorkspaceActions } from "./WorkspaceActions.tsx";
 
 // Most attention-worthy runtime status among a task's active workspaces (for the card chip).
 const STATUS_RANK: RuntimeStatus[] = ["waiting-for-input", "running", "idle", "exited"];
@@ -46,6 +50,9 @@ export function Board({
   const [agents, setAgents] = useState<Agent[]>([]);
   const [auto, setAuto] = useState<Automation | null>(null);
   const busy = useRef(false); // dragging or saving a move — don't replace the tasks underneath
+  const { changes } = useStore();
+  const seen = useSeen();
+  const actions = useWorkspaceActions();
 
   const loadTeam = async () => {
     const [ag, au] = await Promise.all([teamApi.agents(project.id), teamApi.automation(project.id)]);
@@ -60,8 +67,8 @@ export function Board({
     return s;
   };
   useEffect(() => {
-    load();
-  }, [project.id, refreshKey]);
+    if (!busy.current) load().catch(() => {});
+  }, [project.id, refreshKey, changes]);
 
   // The agent team changes the board in the background.
   useEffect(() => {
@@ -90,6 +97,7 @@ export function Board({
 
   // Put a task into a column at `index` of that column (without the task itself).
   const moveTask = async (taskId: string, stageId: string, index: number) => {
+    const task = tasks.find((t) => t.id === taskId);
     busy.current = true;
     setTasks((ts) => {
       const ids = columnIds(ts, stageId).filter((id) => id !== taskId);
@@ -98,9 +106,18 @@ export function Board({
     });
     try {
       await api.moveTask(taskId, stageId, index);
+    } catch (e: any) {
+      toast(e.message);
+      return;
     } finally {
       busy.current = false;
       load();
+    }
+    // Finishing a task (dropping it into the last column) offers to archive its workspaces.
+    const last = stages[stages.length - 1];
+    const active = workspaces.filter((w) => w.taskId === taskId);
+    if (task && last && stageId === last.id && task.stageId !== last.id && active.length) {
+      actions.archiveMany(`"${task.title}" is done — archive its workspace${active.length > 1 ? "s" : ""}?`, active);
     }
   };
 
@@ -192,6 +209,7 @@ export function Board({
                 {colTasks.map((t) => {
                   const pm = prioMeta(t.priority);
                   const st = taskStatus(t.id, workspaces);
+                  const waiting = isWaiting(t.autoState) || workspaces.some((w) => w.taskId === t.id && needsAttention(w, seen));
                   // drop indicator: a line drawn above (or below the last) card, no layout shift
                   const lineAbove = drop?.stageId === stage.id && drop.beforeId === t.id;
                   const lineBelow = !sorted && drop?.stageId === stage.id && drop.beforeId === null && t.id === colTasks.filter((x) => x.id !== dragTask).at(-1)?.id;
@@ -213,7 +231,7 @@ export function Board({
                       onKeyDown={(e) => onCardKey(e, t)}
                       onClick={() => onOpenTask(t.id)}
                       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
-                      className={`block w-full cursor-grab rounded-[10px] border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${isWaiting(t.autoState) ? "border-status-waiting/60" : "border-border"} ${
+                      className={`block w-full cursor-grab rounded-[10px] border bg-bg-panel p-3 text-left transition-colors hover:border-border-strong hover:bg-bg-hover active:cursor-grabbing ${waiting ? "border-status-waiting/60" : "border-border"} ${
                         dragTask === t.id ? "opacity-40" : ""
                       } ${
                         lineAbove || lineBelow
@@ -249,16 +267,7 @@ export function Board({
       </div>
 
       {newTaskStage && (
-        <NewTaskModal
-          stages={stages}
-          defaultStageId={newTaskStage}
-          onClose={() => setNewTaskStage(null)}
-          onCreate={async (input) => {
-            await api.createTask(project.id, input);
-            setNewTaskStage(null);
-            load();
-          }}
-        />
+        <NewTaskModal project={project} stages={stages} defaultStageId={newTaskStage} onClose={() => setNewTaskStage(null)} onCreated={() => void load()} />
       )}
     </>
   );
@@ -307,77 +316,3 @@ function ColumnSortControl({
     </div>
   );
 }
-
-function NewTaskModal({
-  stages,
-  defaultStageId,
-  onClose,
-  onCreate,
-}: {
-  stages: Stage[];
-  defaultStageId: string;
-  onClose: () => void;
-  onCreate: (input: { title: string; description: string; stageId: string; priority: Priority }) => Promise<void>;
-}) {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [stageId, setStageId] = useState(defaultStageId);
-  const [priority, setPriority] = useState<Priority>("medium");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = async () => {
-    if (!title.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onCreate({ title: title.trim(), description: description.trim(), stageId, priority });
-    } catch (e: any) {
-      setError(e.message);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal
-      onClose={onClose}
-      title="New task"
-      footer={<ModalActions onClose={onClose} onSubmit={submit} disabled={busy || !title.trim()} label={busy ? "Creating…" : "Create task"} />}
-    >
-      {error && <ErrorBanner>{error}</ErrorBanner>}
-      <Field label="Title">
-        <input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} className="input" placeholder="e.g. Add OAuth login" />
-      </Field>
-      <Field label="Description" tip="Sent to the agent as its first prompt when a new workspace starts.">
-        <textarea
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows={6}
-          className="input resize-y font-mono"
-          placeholder="The description becomes the agent's first prompt when the workspace starts…"
-        />
-      </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Status (column)" tip="Which kanban column it starts in.">
-          <select value={stageId} onChange={(e) => setStageId(e.target.value)} className="input">
-            {stages.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Priority">
-          <select value={priority} onChange={(e) => setPriority(e.target.value as Priority)} className="input">
-            {PRIORITIES.map((p) => (
-              <option key={p.value} value={p.value}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-    </Modal>
-  );
-}
-

@@ -42,6 +42,7 @@ export function DirectoryBrowser({
       size="lg"
       title="Choose a folder"
       onClose={onClose}
+      onSubmit={() => result && onSelect(result.path)}
       footer={<ModalActions onClose={onClose} onSubmit={() => result && onSelect(result.path)} disabled={!result} label="Select this folder" />}
     >
 

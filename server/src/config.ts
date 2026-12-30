@@ -29,6 +29,18 @@ export const GH_BIN = process.env.AGENT_BOARD_GH_BIN || "gh";
 // without pointing at an existing repo). Overridable via AGENT_BOARD_PROJECTS_DIR.
 export const PROJECTS_DIR = process.env.AGENT_BOARD_PROJECTS_DIR || join(homedir(), "agent-board-projects");
 
+// Working folders for workspaces that don't use a git repo (repo-less projects, "no code" tasks).
+// Overridable via AGENT_BOARD_SCRATCH_DIR.
+export const SCRATCH_DIR = process.env.AGENT_BOARD_SCRATCH_DIR || join(DATA_DIR, "scratch");
+
+// Terminal output kept per workspace in terminal_logs. Replay only ever shows the last 256 KB,
+// so anything far beyond that just bloats the (synchronous) SQLite database.
+export const LOG_CAP_BYTES = Math.max(512 * 1024, Number(process.env.AGENT_BOARD_LOG_CAP_MB || 2) * 1024 * 1024);
+
+// Agent sessions with no terminal activity for this long are stopped (only agents whose
+// conversation can be resumed later). 0 disables it.
+export const IDLE_STOP_MS = Math.max(0, Number(process.env.AGENT_BOARD_IDLE_STOP_HOURS ?? 24)) * 3600 * 1000;
+
 // "YOLO" mode — the agent doesn't ask for approval on every action (like vibe-kanban).
 // Enabled by default; disable with AGENT_BOARD_YOLO=false.
 export const YOLO = process.env.AGENT_BOARD_YOLO !== "false";
