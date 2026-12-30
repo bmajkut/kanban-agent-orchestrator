@@ -1,18 +1,20 @@
 import { Hono, type Context } from "hono";
-import { eq, asc, desc, sql, getTableColumns } from "drizzle-orm";
+import { eq, asc, desc } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { db } from "../db/index.ts";
-import { projects, stages, tasks, workspaces, type Workspace } from "../db/schema.ts";
+import { projects, stages, tasks, workspaces } from "../db/schema.ts";
 import * as gitSvc from "../git/gitService.ts";
 import { explainGitError } from "../git/gitService.ts";
 import * as wsSvc from "../services/workspaceService.ts";
 import * as fsSvc from "../services/fsService.ts";
 import * as cleanupSvc from "../services/cleanupService.ts";
-import { insertProject, serializeProject } from "../services/projectService.ts";
+import * as board from "../services/boardService.ts";
+import { withRuntime, workspaceColumns } from "../services/boardService.ts";
+import { serializeProject } from "../services/projectService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
 import { touched } from "../team/store.ts";
 import { stageInUse, teamApi, teamOnProjectDelete, teamOnTaskDelete } from "./team.ts";
-import { AGENT_TYPES, DEFAULT_AGENT_TYPE } from "../agent/agentTypes.ts";
+import { AGENT_TYPES } from "../agent/agentTypes.ts";
 
 export const api = new Hono();
 api.route("/", teamApi);
@@ -27,7 +29,12 @@ const err = (message: string, extra: { code?: string; hint?: string; details?: s
 const fail = (c: Context, e: any, fallback: string, status: 400 | 404 | 500 = 400) =>
   c.json(err(e?.message || fallback, { code: e?.code, hint: e?.hint, details: e?.details }), status);
 
-const validAgent = (id: string | undefined, fallback: string) => (id && AGENT_TYPES[id] ? id : fallback);
+// Rejections from boardService that a route didn't handle itself.
+api.onError((e, c) => {
+  if (e instanceof board.BoardError) return fail(c, e, e.message, e.status);
+  console.error(e);
+  return c.json(err("internal server error"), 500);
+});
 
 /* ---------------- Agent types ---------------- */
 
@@ -38,8 +45,7 @@ api.get("/agent-types", (c) => {
 /* ---------------- Projects ---------------- */
 
 api.get("/projects", async (c) => {
-  const rows = db.select().from(projects).orderBy(asc(projects.createdAt)).all();
-  return c.json(ok(await Promise.all(rows.map(serializeProject))));
+  return c.json(ok(await Promise.all(board.listProjects().map(serializeProject))));
 });
 
 api.get("/projects/:id", async (c) => {
@@ -48,78 +54,9 @@ api.get("/projects/:id", async (c) => {
   return c.json(ok(await serializeProject(proj)));
 });
 
-async function validateRepo(repoPath: string, defaultBranch: string | undefined): Promise<string | null> {
-  if (!defaultBranch) return "defaultBranch is required for a project with a repository";
-  if (!(await gitSvc.isGitRepo(repoPath))) return "Directory is not a git repository";
-  if (!(await gitSvc.branchExists(repoPath, defaultBranch))) return `Branch '${defaultBranch}' does not exist`;
-  return null;
-}
+api.post("/projects", async (c) => c.json(ok(await serializeProject(await board.createProject(await c.req.json())))));
 
-// repoPath is optional — a project without a repository runs its agents in plain folders.
-api.post("/projects", async (c) => {
-  const body = await c.req.json<{
-    name?: string;
-    repoPath?: string;
-    defaultBranch?: string;
-    defaultAgentType?: string;
-    baseFromRemote?: boolean;
-    branchPrefix?: string;
-  }>();
-  const name = body.name?.trim();
-  if (!name) return c.json(err("name is required"), 400);
-  const repoPath = body.repoPath?.trim() || "";
-  const defaultBranch = repoPath ? body.defaultBranch?.trim() : "";
-  if (repoPath) {
-    const problem = await validateRepo(repoPath, defaultBranch);
-    if (problem) return c.json(err(problem), 400);
-    await gitSvc.ensureWorktreesExcluded(repoPath).catch(() => {});
-  }
-  const p = insertProject({
-    name,
-    repoPath,
-    defaultBranch: defaultBranch || "",
-    defaultAgentType: validAgent(body.defaultAgentType, DEFAULT_AGENT_TYPE),
-    baseFromRemote: body.baseFromRemote ?? true,
-    branchPrefix: body.branchPrefix?.trim() ?? "",
-  });
-  return c.json(ok(await serializeProject(p)));
-});
-
-// A repository can be attached to a project that doesn't have one; an attached one can't be
-// swapped (existing worktrees live inside it).
-api.patch("/projects/:id", async (c) => {
-  const id = c.req.param("id");
-  const body = await c.req.json<{
-    name?: string;
-    repoPath?: string;
-    defaultBranch?: string;
-    defaultAgentType?: string;
-    baseFromRemote?: boolean;
-    branchPrefix?: string;
-  }>();
-  const proj = db.select().from(projects).where(eq(projects.id, id)).get();
-  if (!proj) return c.json(err("project does not exist"), 404);
-  const set: Partial<typeof projects.$inferInsert> = {};
-  if (body.name?.trim()) set.name = body.name.trim();
-  if (body.defaultAgentType) set.defaultAgentType = validAgent(body.defaultAgentType, proj.defaultAgentType);
-  if (typeof body.baseFromRemote === "boolean") set.baseFromRemote = body.baseFromRemote;
-  if (typeof body.branchPrefix === "string") set.branchPrefix = body.branchPrefix.trim();
-  const newRepo = body.repoPath?.trim();
-  if (!proj.repoPath && newRepo) {
-    const branch = body.defaultBranch?.trim();
-    const problem = await validateRepo(newRepo, branch);
-    if (problem) return c.json(err(problem), 400);
-    await gitSvc.ensureWorktreesExcluded(newRepo).catch(() => {});
-    set.repoPath = newRepo;
-    set.defaultBranch = branch;
-  } else if (proj.repoPath && body.defaultBranch?.trim() && body.defaultBranch.trim() !== proj.defaultBranch) {
-    if (!(await gitSvc.branchExists(proj.repoPath, body.defaultBranch.trim())))
-      return c.json(err(`Branch '${body.defaultBranch}' does not exist`), 400);
-    set.defaultBranch = body.defaultBranch.trim();
-  }
-  if (Object.keys(set).length) db.update(projects).set(set).where(eq(projects.id, id)).run();
-  return c.json(ok(await serializeProject(db.select().from(projects).where(eq(projects.id, id)).get()!)));
-});
+api.patch("/projects/:id", async (c) => c.json(ok(await serializeProject(await board.updateProject(c.req.param("id"), await c.req.json())))));
 
 api.delete("/projects/:id", async (c) => {
   const id = c.req.param("id");
@@ -220,10 +157,7 @@ api.post("/fs/clone-repo", async (c) => {
 
 /* ---------------- Stages ---------------- */
 
-api.get("/projects/:id/stages", (c) => {
-  const rows = db.select().from(stages).where(eq(stages.projectId, c.req.param("id"))).orderBy(asc(stages.position)).all();
-  return c.json(ok(rows));
-});
+api.get("/projects/:id/stages", (c) => c.json(ok(board.listStages(c.req.param("id")))));
 
 api.post("/projects/:id/stages", async (c) => {
   const projectId = c.req.param("id");
@@ -270,58 +204,13 @@ api.get("/tasks", (c) => {
   return c.json(ok(rows));
 });
 
-api.get("/projects/:id/tasks", (c) => {
-  const rows = db.select().from(tasks).where(eq(tasks.projectId, c.req.param("id"))).orderBy(asc(tasks.position)).all();
-  return c.json(ok(rows));
-});
+api.get("/projects/:id/tasks", (c) => c.json(ok(board.listTasks(c.req.param("id")))));
 
-const PRIORITIES = ["low", "medium", "high", "urgent"];
+api.post("/projects/:id/tasks", async (c) => c.json(ok(board.createTask(c.req.param("id"), await c.req.json()))));
 
-api.post("/projects/:id/tasks", async (c) => {
-  const projectId = c.req.param("id");
-  const body = await c.req.json<{ title?: string; description?: string; stageId?: string; priority?: string }>();
-  if (!body.title?.trim()) return c.json(err("title is required"), 400);
-  const projStages = db.select().from(stages).where(eq(stages.projectId, projectId)).orderBy(asc(stages.position)).all();
-  if (projStages.length === 0) return c.json(err("project has no stages"), 400);
-  const stageId = body.stageId && projStages.some((s) => s.id === body.stageId) ? body.stageId : projStages[0].id;
-  const priority = body.priority && PRIORITIES.includes(body.priority) ? body.priority : "medium";
-  const count = db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, stageId)).get()?.n ?? 0;
-  const id = nanoid();
-  db.insert(tasks)
-    .values({ id, projectId, stageId, title: body.title.trim(), description: body.description?.trim() || "", priority, position: count })
-    .run();
-  return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
-});
+api.get("/tasks/:id", (c) => c.json(ok(board.getTask(c.req.param("id")))));
 
-api.get("/tasks/:id", (c) => {
-  const t = db.select().from(tasks).where(eq(tasks.id, c.req.param("id"))).get();
-  if (!t) return c.json(err("task does not exist"), 404);
-  return c.json(ok(t));
-});
-
-api.patch("/tasks/:id", async (c) => {
-  const id = c.req.param("id");
-  const body = await c.req.json<{ title?: string; description?: string; stageId?: string; position?: number; priority?: string }>();
-  const t = db.select().from(tasks).where(eq(tasks.id, id)).get();
-  if (!t) return c.json(err("task does not exist"), 404);
-  const next = {
-    title: body.title?.trim() || t.title,
-    description: body.description ?? t.description,
-    stageId: body.stageId || t.stageId,
-    priority: body.priority && PRIORITIES.includes(body.priority) ? body.priority : t.priority,
-    // changing the column without a position (status select) → bottom of the new column
-    position:
-      body.position ??
-      (body.stageId && body.stageId !== t.stageId
-        ? (db.select({ n: sql<number>`coalesce(max(${tasks.position}), -1) + 1` }).from(tasks).where(eq(tasks.stageId, body.stageId)).get()?.n ?? 0)
-        : t.position),
-  };
-  db.update(tasks)
-    .set({ ...next, ...touched(t, next) })
-    .where(eq(tasks.id, id))
-    .run();
-  return c.json(ok(db.select().from(tasks).where(eq(tasks.id, id)).get()));
-});
+api.patch("/tasks/:id", async (c) => c.json(ok(board.updateTask(c.req.param("id"), await c.req.json()))));
 
 // Order of a column: put `taskId` into stage `:id` at `index` (0 = top) and renumber the
 // column 0..n-1 in one transaction. Moves between columns and within a column alike.
@@ -361,24 +250,6 @@ api.delete("/tasks/:id", async (c) => {
 
 /* ---------------- Workspaces ---------------- */
 
-const withRuntime = <T extends Workspace>(w: T) => ({
-  ...wsSvc.withLiveGitState(w),
-  live: agentRunner.isAlive(w.id),
-  tokens: agentRunner.tokens(w.id),
-  ptySize: agentRunner.getSize(w.id),
-});
-
-// Workspace's last activity = most recent terminal log entry (index lookup per workspace).
-const lastActivity = sql<number | null>`(SELECT max(ts) FROM terminal_logs WHERE workspace_id = ${workspaces.id})`;
-
-const workspaceColumns = {
-  ...getTableColumns(workspaces),
-  taskTitle: tasks.title,
-  projectId: projects.id,
-  projectName: projects.name,
-  lastActivity,
-};
-
 api.get("/tasks/:id/workspaces", (c) => {
   const rows = db.select().from(workspaces).where(eq(workspaces.taskId, c.req.param("id"))).orderBy(asc(workspaces.createdAt)).all();
   return c.json(ok(rows.map(withRuntime)));
@@ -386,18 +257,7 @@ api.get("/tasks/:id/workspaces", (c) => {
 
 // All active workspaces (joined through tasks → projects) — the global list behind the sidebar,
 // the board's status chips and attention tracking.
-api.get("/workspaces", (c) => {
-  const rows = db
-    .select(workspaceColumns)
-    .from(workspaces)
-    .innerJoin(tasks, eq(workspaces.taskId, tasks.id))
-    .innerJoin(projects, eq(tasks.projectId, projects.id))
-    .where(eq(workspaces.status, "active"))
-    // Most recently active first.
-    .orderBy(desc(sql`coalesce(${lastActivity}, ${workspaces.createdAt})`))
-    .all();
-  return c.json(ok(rows.map(withRuntime)));
-});
+api.get("/workspaces", (c) => c.json(ok(board.listActiveWorkspaces())));
 
 // A single workspace (joined through task → project) — for deep-linking by ID (page refresh).
 api.get("/workspaces/:id", (c) => {

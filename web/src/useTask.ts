@@ -43,6 +43,19 @@ export function useTask(taskId: string) {
     reloadWorkspaces();
   }, [taskId, changes]);
 
+  // The task itself can be changed by an agent (MCP).
+  useEffect(() => {
+    if (!changes) return;
+    let cancelled = false;
+    api
+      .getTask(taskId)
+      .then((t) => !cancelled && setTask(t))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, changes]);
+
   const workspaces = list.map((w) => {
     const l = live.find((x) => x.id === w.id);
     return l ? { ...w, ...l } : w;

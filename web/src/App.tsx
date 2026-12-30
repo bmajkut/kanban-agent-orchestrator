@@ -52,7 +52,7 @@ const favicon = (dot: boolean) =>
 export function App() {
   const route = parseRoute(usePath());
   // All active workspaces (across projects) with live statuses, pushed by the server.
-  const { workspaces } = useStore();
+  const { workspaces, changes } = useStore();
   const seen = useSeen();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
@@ -74,6 +74,10 @@ export function App() {
     startNotifier();
     loadProjects().catch(() => setProjectsLoaded(true));
   }, []);
+  // Projects can also be added or renamed outside this tab (MCP).
+  useEffect(() => {
+    if (changes) loadProjects().catch(() => {});
+  }, [changes]);
 
   // Monitor tiles mirror each session's PTY size, which changes without an event — keep it fresh there.
   useEffect(() => {

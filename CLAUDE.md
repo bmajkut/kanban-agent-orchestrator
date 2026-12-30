@@ -29,8 +29,13 @@ The tailnet (Tailscale) is the **only** security boundary. Therefore:
 - **NEVER** extend trusted authors to strangers without isolating the agents (they run in YOLO mode on the system account).
 - The backend does all GitHub writes, and they must be idempotent (`kao:job` marker) because publishing may be retried.
 
+### MCP server
+- `/mcp` (`server/src/mcp/server.ts`) and `/api` share their rules in `server/src/services/boardService.ts`.
+- Deleting and starting workspaces are deliberately not available over MCP.
+
 ## Configuration (env)
 - `PORT` (default 3001), `HOST` (dev `0.0.0.0`, prod `127.0.0.1`).
 - `AGENT_BOARD_DATA_DIR` (default `~/.agent-board`) — SQLite database directory.
 - `AGENT_BOARD_PROJECTS_DIR` (default `~/agent-board-projects`) — where new repos are created when a project is added without pointing at an existing one.
 - `AGENT_BOARD_YOLO` (default `true`) — skips agent confirmation prompts.
+- `AGENT_BOARD_MCP_ALLOWED_HOSTS` (default empty) — host names accepted on `/mcp` besides localhost.
