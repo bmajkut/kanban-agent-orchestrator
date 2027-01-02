@@ -143,16 +143,12 @@ test("limity, etap w użyciu, niezacommitowane zmiany", async () => {
   const empty = (await good("GET", `/projects/${P}/stages`)).find((s: any) => s.name === "Done");
   const r = await call("DELETE", `/stages/${empty.id}`);
   assert.equal(r.ok, false);
+  // Otwarte PR-y nie zajmują miejsca: przy limicie 1 nowy task i tak rusza.
   await good("PATCH", `/projects/${P}/automation`, { maxOpenPrs: 1 });
-  const n = calls("Developer").length;
   addIssue("Nad limit");
   script("Triage", { out: TRIAGE_OK });
-  await step();
-  assert.equal(calls("Developer").length, n);
-  assert.equal(task("Nad limit").autoState, "ready");
-  await good("PATCH", `/projects/${P}/automation`, { maxOpenPrs: 50 });
   script("Developer", { commit: "l.txt", dirty: "smiec.txt", out: DONE });
-  await settle();
+  await step();
   assert.match(task("Nad limit").waitReason!, /uncommitted/);
 });
 

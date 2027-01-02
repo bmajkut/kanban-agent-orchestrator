@@ -34,6 +34,7 @@ export interface Task {
   autoState?: string | null;
   autoKind?: string | null;
   waitReason?: string | null;
+  queue?: { what: string; ahead: number; hold: "stopped" | "limit" | "retry" | null; until: number | null };
   issueNumber?: number | null;
   issueUrl?: string | null;
   prNumber?: number | null;

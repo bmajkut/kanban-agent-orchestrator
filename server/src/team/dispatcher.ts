@@ -14,8 +14,9 @@ import { isLocked } from "../agent/sessionLocks.ts";
 import { createAgentWorkspace, getWs, releaseAgentBranch, resumeWorkspace } from "../services/workspaceService.ts";
 import * as github from "./github.ts";
 import { askPrompt, askSchema, buildPrompt, external, lastDue, schemaFor } from "./roles.ts";
+import { choose } from "./schedule.ts";
 import { cancelJobs, enqueue, patchJob } from "./queue.ts";
-import { appendLog, customAgents, getAgent, getApp, getAutomation, getJob, getProject, getTask, hasStaging, isPaused, maxConcurrency, patchData, patchTask, setApp, setState } from "./store.ts";
+import { appendLog, customAgents, getAgent, getApp, getAutomation, getJob, getProject, getTask, hasStaging, isPaused, patchData, patchTask, setApp, setState } from "./store.ts";
 import * as cycle from "./cycle.ts";
 import { syncSoon } from "./monitor.ts";
 import { phrases } from "./phrases.ts";
@@ -54,45 +55,29 @@ export function blockedReason(agent: Agent, auto: Automation | undefined): strin
   return null;
 }
 
-const PRIO: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-
 export function pickJobs(now = Date.now()): AgentJob[] {
   if (isPaused()) return [];
   if (Number(getApp("usage_paused_until") ?? 0) > now) return [];
-  let free = maxConcurrency() - db.select().from(agentJobs).where(and(eq(agentJobs.status, "running"), ne(agentJobs.kind, "ask"))).all().length;
   const queued = db.select().from(agentJobs).where(eq(agentJobs.status, "queued")).all().filter((j) => j.notBefore <= now && !inflight.has(j.id));
-  const rank = (j: AgentJob) => (j.kind === "develop" ? 10 + (PRIO[(j.taskId && getTask(j.taskId)?.priority) || "medium"] ?? 2) : 0);
-  queued.sort((a, b) => rank(a) - rank(b) || a.createdAt - b.createdAt);
-
   const out: AgentJob[] = [];
-  const starting = new Map<string, number>();
   const busyWs = new Set<string>();
   // The owner waits for an answer, so questions don't wait for a free slot, only for the agent in the same workspace.
-  for (const j of queued.filter((x) => x.kind === "ask")) {
+  for (const j of queued.filter((x) => x.kind === "ask").sort((a, b) => a.createdAt - b.createdAt)) {
     const id = j.workspaceId!;
     if (isLocked(id) || agentRunner.isAlive(id) || busyWs.has(id)) continue;
     busyWs.add(id);
     out.push(j);
   }
-  for (const j of queued) {
-    if (free <= 0) break;
-    if (j.kind === "ask") continue;
+  const start = (j: AgentJob) => {
     const auto = getAutomation(j.projectId);
     const agent = getAgent(j.agentId);
-    if (!auto?.enabled || !agent || agent.deletedAt || blockedReason(agent, auto)) continue;
+    if (!auto?.enabled || !agent || agent.deletedAt || blockedReason(agent, auto)) return false;
     const wsId = j.workspaceId ?? ((j.kind === "develop" || j.kind === "rework") && j.taskId ? getTask(j.taskId)?.autoData?.devWorkspaceId : null);
-    if (wsId && (isLocked(wsId) || agentRunner.isAlive(wsId) || busyWs.has(wsId))) continue;
-    if (j.kind === "develop") {
-      const open = db.select().from(tasks).where(and(eq(tasks.projectId, j.projectId), inArray(tasks.autoState, ["developing", "reviewing", "changes_requested", "awaiting_merge"]))).all();
-      const n = open.filter((t) => t.ownerAgentId && t.id !== j.taskId).length + (starting.get(j.projectId) ?? 0);
-      if (n >= auto.maxOpenPrs) continue;
-      starting.set(j.projectId, (starting.get(j.projectId) ?? 0) + 1);
-    }
+    if (wsId && (isLocked(wsId) || agentRunner.isAlive(wsId) || busyWs.has(wsId))) return false;
     if (wsId) busyWs.add(wsId);
-    out.push(j);
-    free--;
-  }
-  return out;
+    return true;
+  };
+  return [...out, ...choose(queued.filter((j) => j.kind !== "ask"), start)];
 }
 
 /* ---------------- Przygotowanie akcji ---------------- */
@@ -683,10 +668,43 @@ async function publishTest(c: Ctx, r: any): Promise<void> {
 
 /* ---------------- Decyzje użytkownika ---------------- */
 
-export async function decide(taskId: string, action: "resume" | "finish", comment = ""): Promise<void> {
+// A merge is normally noticed at the next check of GitHub. The user does not have to wait for it, and "Finish" pressed
+// before that must not cut the merged change off from the release, the tests and closing its issue.
+async function noticeMerge(t: Task): Promise<boolean> {
+  if (!t.prNumber || t.mergedAt) return false;
+  const pr = await github.viewPr(getProject(t.projectId)!.repoPath, getAutomation(t.projectId)!.repo!, t.prNumber);
+  if (pr.state !== "merged") return false;
+  await cycle.onPrUpdate(t.id, pr, true);
+  await cycle.maybeRelease(t.projectId);
+  return true;
+}
+
+// A change the user wants in a PR, written in the agent's workspace.
+export async function requestChange(workspaceId: string, text: string): Promise<void> {
+  const w = getWs(workspaceId);
+  const t = getTask(w.taskId);
+  const comment = text.trim();
+  if (!comment) throw new Error("write what should change");
+  if (!w.agentId || !t?.prNumber || t.ownerAgentId !== w.agentId || t.autoData?.devWorkspaceId !== w.id) throw new Error("there is no open PR of this agent here");
+  if (t.mergedAt || t.autoState === "merged" || t.autoState === "closed") throw new Error("this work is finished — describe the change in a new issue or task");
+  const waiting = db.select().from(agentJobs).where(and(eq(agentJobs.taskId, t.id), eq(agentJobs.kind, "rework"), eq(agentJobs.status, "queued"))).get();
+  if (waiting) {
+    // The fix has not started yet, so it takes this along.
+    ownerSays(t.id, comment);
+    return void patchJob(waiting.id, { payload: { ...waiting.payload, feedback: [waiting.payload.feedback, `Owner's feedback:\n${comment}`].filter(Boolean).join("\n\n") } });
+  }
+  if (t.autoState !== "awaiting_human" && t.autoState !== "awaiting_merge") throw new Error("the PR is being worked on or reviewed — send this when that is finished");
+  await decide(t.id, "resume", comment);
+}
+
+export async function decide(taskId: string, action: "resume" | "finish" | "merged", comment = ""): Promise<void> {
   const t = getTask(taskId);
   if (!t?.autoState) throw new Error("the task is not covered by automation");
   if (t.autoState !== "awaiting_human" && t.autoState !== "awaiting_merge") throw new Error("the task is not waiting for a decision");
+  if (action === "merged") {
+    if (!(await noticeMerge(t))) throw new Error(`PR #${t.prNumber} is not merged on GitHub yet`);
+    return;
+  }
   // Oddanie pracy agentowi kończy przejętą sesję terminala.
   const taken = db.select().from(workspaces).where(and(eq(workspaces.taskId, taskId), eq(workspaces.takenOver, true))).all();
   for (const w of taken) {
@@ -695,6 +713,7 @@ export async function decide(taskId: string, action: "resume" | "finish", commen
   }
   if (taken.length) emitBoardEvent({ type: "changed" });
   if (action === "finish") {
+    if (await noticeMerge(t).catch((e) => (console.warn(`[team] PR #${t.prNumber}: ${e.message}`), false))) return;
     cancelJobs(eq(agentJobs.taskId, taskId), "finished by the user");
     setState(taskId, "closed");
     await cycle.tidyWorkspaces(taskId, true);

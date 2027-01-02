@@ -4,6 +4,7 @@ import { needsAttention, useSeen } from "../attention.ts";
 import { useStore } from "../store.ts";
 import type { Project, Stage, Task, Workspace, RuntimeStatus } from "../types.ts";
 import { GithubLinks, StateBadge } from "../team/Decision.tsx";
+import { queueNote } from "../team/teamApi.ts";
 import { TeamColumn } from "../team/TeamColumn.tsx";
 import { isWaiting, teamApi, type Agent, type Automation } from "../team/teamApi.ts";
 import { DEFAULT_SORT, SORT_OPTIONS, sortTasks, useColumnSorts, type ColumnSort, type SortKey } from "../taskSort.ts";
@@ -256,6 +257,7 @@ export function Board({
                         <GithubLinks t={t} />
                       </div>
                       {t.waitReason && t.autoState !== "closed" && <div className="mt-1.5 line-clamp-2 text-xs text-status-waiting">{t.waitReason}</div>}
+                      {t.queue && !t.waitReason && <div className="mt-1.5 text-xs text-text-muted">{queueNote(t.queue)}</div>}
                     </button>
                   );
                 })}

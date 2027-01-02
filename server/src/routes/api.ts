@@ -12,6 +12,7 @@ import * as board from "../services/boardService.ts";
 import { withRuntime, workspaceColumns } from "../services/boardService.ts";
 import { serializeProject } from "../services/projectService.ts";
 import { agentRunner } from "../agent/agentRunner.ts";
+import { withQueue } from "../team/schedule.ts";
 import { touched } from "../team/store.ts";
 import { stageInUse, teamApi, teamOnProjectDelete, teamOnTaskDelete } from "./team.ts";
 import { AGENT_TYPES } from "../agent/agentTypes.ts";
@@ -204,11 +205,11 @@ api.get("/tasks", (c) => {
   return c.json(ok(rows));
 });
 
-api.get("/projects/:id/tasks", (c) => c.json(ok(board.listTasks(c.req.param("id")))));
+api.get("/projects/:id/tasks", (c) => c.json(ok(withQueue(board.listTasks(c.req.param("id"))))));
 
 api.post("/projects/:id/tasks", async (c) => c.json(ok(board.createTask(c.req.param("id"), await c.req.json()))));
 
-api.get("/tasks/:id", (c) => c.json(ok(board.getTask(c.req.param("id")))));
+api.get("/tasks/:id", (c) => c.json(ok(withQueue([board.getTask(c.req.param("id"))])[0])));
 
 api.patch("/tasks/:id", async (c) => c.json(ok(board.updateTask(c.req.param("id"), await c.req.json()))));
 

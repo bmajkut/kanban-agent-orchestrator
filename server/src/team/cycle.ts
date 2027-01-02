@@ -112,7 +112,7 @@ export function requestChanges(taskId: string, feedback: string, reason: string,
   if (owner.deletedAt) return void setState(taskId, "awaiting_human", "The PR needs changes, but its agent has been deleted");
   // Conflicts come from other people's merges, so they do not use up the agent's rounds.
   const counts = !byUser && reason !== CONFLICT;
-  if (counts && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Reached the limit of ${a.maxRounds} rework rounds (${reason})${reason === REVIEW ? `. The agents did not agree, so you decide: write what to do, or resolve the conversation on GitHub.\n\n${positions(holdingOf(task))}` : ""}`);
+  if (counts && task.rounds >= a.maxRounds) return void setState(taskId, "awaiting_human", `Reached the limit of ${a.maxRounds} rework rounds (${reason})${reason === REVIEW ? `. ${holdingOf(task).some((t) => t.messages.some((m) => m.by === "author")) ? "The agents did not agree" : "The review still has new remarks"}, so you decide: write what to do, or resolve the conversation on GitHub.\n\n${positions(holdingOf(task))}` : ""}`);
   patchTask(taskId, { rounds: byUser ? 0 : task.rounds + (counts ? 1 : 0) });
   if (!setState(taskId, "changes_requested")) return;
   const ok = enqueue({
@@ -196,6 +196,8 @@ export async function evaluateReviews(taskId: string): Promise<void> {
     const cwd = getProject(task.projectId)!.repoPath;
     if ((await github.viewPr(cwd, a.repo!, task.prNumber!)).draft) await github.markReady(cwd, a.repo!, task.prNumber!);
   }
+  // Approved: a later conflict or new version starts counting its rounds from zero.
+  patchTask(taskId, { rounds: 0 });
   setState(taskId, "awaiting_merge", readyReason(getTask(taskId)!));
   await tryMerge(taskId);
 }

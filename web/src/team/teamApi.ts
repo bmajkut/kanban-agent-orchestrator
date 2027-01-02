@@ -150,8 +150,9 @@ export const teamApi = {
   triageAll: (p: string) => req<number>("POST", `/projects/${p}/issues/triage-all`),
   accept: (id: string, hint: string) => req<Task>("POST", `/issues/${id}/accept`, { hint }),
   reviewPr: (p: string, n: number) => req<Task>("POST", `/projects/${p}/prs/${n}/review`),
-  decide: (taskId: string, action: "resume" | "finish", comment = "") => req<Task>("POST", `/tasks/${taskId}/decision`, { action, comment }),
+  decide: (taskId: string, action: "resume" | "finish" | "merged", comment = "") => req<Task>("POST", `/tasks/${taskId}/decision`, { action, comment }),
   ask: (wsId: string, question: string) => req("POST", `/workspaces/${wsId}/ask`, { question }),
+  change: (wsId: string, text: string) => req("POST", `/workspaces/${wsId}/change`, { text }),
   takeOver: (wsId: string) => req("POST", `/workspaces/${wsId}/takeover`),
 };
 
@@ -168,13 +169,13 @@ export const STATE_LABEL: Record<string, string> = {
   closed: "finished",
 };
 export const STATE_TIP: Record<string, string> = {
-  ready: "Accepted. The Developer starts when there is room.",
+  ready: "Accepted. The Developer starts when an agent is free.",
   developing: "The Developer is writing the change.",
   reviewing: "Waiting for GitHub checks, then for the Reviewer.",
   changes_requested: "The Developer is fixing review findings, failed checks or a conflict.",
   awaiting_merge: "The PR passed review and waits to be merged on GitHub. The reason is on the task.",
   awaiting_human: "The agents stopped here and need your answer or decision.",
-  merged: "Merged. Waiting for the next staging deploy.",
+  merged: "Merged. The team takes it from here: staging, tests, then closing the issue. You don't have to do anything.",
   releasing: "The version is being deployed to staging.",
   testing: "The Tester is checking the change on staging.",
   closed: "Nothing more to do here.",
@@ -195,4 +196,21 @@ export const OUTPUTS: Record<string, string[]> = {
   schedule: ["report", "issues", "pull_request"],
   manual: ["report", "issues", "pull_request"],
 };
+const WHAT: Record<string, string> = {
+  develop: "The work",
+  review: "The review",
+  "conflict with the base branch": "Conflict with the main branch: the fix",
+  "failed checks": "Failed checks: the fix",
+  "review remarks": "Review remarks: the fix",
+  "owner's feedback": "Your feedback: the fix",
+};
+// Why the next step of a task has not started yet.
+export function queueNote(q: NonNullable<Task["queue"]>): string {
+  const what = WHAT[q.what] ?? "The next step";
+  const at = q.until ? new Date(q.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  if (q.hold === "stopped") return `${what} waits: all agents are stopped`;
+  if (q.hold === "limit") return `${what} waits for the Claude limit to reset at ${at}`;
+  if (q.hold === "retry") return `${what} will be tried again at ${at}`;
+  return `${what} ${q.ahead ? `waits in the queue, ${q.ahead} ahead` : "is next in the queue"}`;
+}
 export const isWaiting = (s?: string | null) => s === "awaiting_human" || s === "awaiting_merge";
