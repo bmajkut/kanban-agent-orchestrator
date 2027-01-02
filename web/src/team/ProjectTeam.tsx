@@ -9,7 +9,7 @@ type Num = "maxRounds" | "maxOpenPrs" | "maxIssuesPerRun" | "releaseMinPrs" | "r
 type StageKey = "stageTodo" | "stageProgress" | "stageReview" | "stageDone";
 const LIMITS: [Num, string, string, string, number][] = [
   ["maxRounds", "Fix attempts per PR", "times", "How many times the Developer may correct the same PR: after review, failed checks or a conflict with the main branch.\n\nAfter that the task stops and waits for your decision, so agents don't go around in circles.", 20],
-  ["maxOpenPrs", "Agent tasks open at once", "tasks", "How many tasks the Developer may have open, from the start of the work until its PR is merged.\n\nAt the limit it doesn't start new ones. Merge or finish something to make room.", 50],
+  ["maxOpenPrs", "Agents working at once", "agents", "How many agents may work in this project at the same moment. Tasks that wait for checks, your merge or a release don't count.\n\nThe limit for all projects together is in the Team view (\"Agents at once\"). The lower of the two applies.", 50],
   ["maxIssuesPerRun", "New issues from one run", "issues", "How many GitHub issues the Tester, or your own agent that reports issues, may create in one run.\n\nThe most serious ones go first, the rest are skipped.", 50],
 ];
 const RELEASE: [Num, string, string, string, number][] = [

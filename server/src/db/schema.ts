@@ -201,7 +201,7 @@ export const projectAutomation = sqliteTable("project_automation", {
   releaseMinPrs: integer("release_min_prs").notNull().default(3),
   releaseMaxAgeH: integer("release_max_age_h").notNull().default(24),
   maxRounds: integer("max_rounds").notNull().default(3),
-  maxOpenPrs: integer("max_open_prs").notNull().default(3),
+  maxOpenPrs: integer("max_open_prs") /* agents working at once in the project (older name of the column) */.notNull().default(3),
   maxIssuesPerRun: integer("max_issues_per_run").notNull().default(5),
   autoMerge: text("auto_merge").notNull().default(""), // "" = only the user merges, otherwise the merge method
   mergeHold: text("merge_hold").notNull().default(".github/, .claude/, deployment/, migrations/, CLAUDE.md, Dockerfile*, .env*"),

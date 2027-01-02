@@ -4,7 +4,7 @@ import { navigate } from "../router.ts";
 import type { Task } from "../types.ts";
 import { Btn, ErrorBanner, Help, Tooltip } from "../ui.tsx";
 import { ReviewTalk } from "./ReviewTalk.tsx";
-import { STATE_LABEL, STATE_TIP, isWaiting, teamApi, type Overview, type Waiting } from "./teamApi.ts";
+import { STATE_LABEL, STATE_TIP, isWaiting, queueNote, teamApi, type Overview, type Waiting } from "./teamApi.ts";
 
 type T = Pick<Waiting, "id" | "autoState" | "autoKind" | "phase" | "prNumber" | "ownerAgentId">;
 
@@ -13,7 +13,7 @@ export function DecisionBar({ t, onDone }: { t: T; onDone: () => void }) {
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const act = async (action: "resume" | "finish") => {
+  const act = async (action: "resume" | "finish" | "merged") => {
     setBusy(true);
     setError(null);
     try {
@@ -43,7 +43,12 @@ export function DecisionBar({ t, onDone }: { t: T; onDone: () => void }) {
             {label}
           </Btn>
         )}
-        <Tooltip text="Ends the agents' work on this task in KAO. Changes nothing on GitHub: the PR and issue stay as they are.">
+        {merge && (
+          <Tooltip text="KAO notices a merge by itself within 2 minutes. This only makes it check right away.">
+            <Btn kind="primary" disabled={busy} onClick={() => act("merged")}>I merged it</Btn>
+          </Tooltip>
+        )}
+        <Tooltip text="Ends the agents' work on this task in KAO. Changes nothing on GitHub: the PR and issue stay as they are. Not needed after a merge: then the task goes on by itself.">
           <Btn disabled={busy} onClick={() => act("finish")}>Finish</Btn>
         </Tooltip>
       </div>
@@ -87,6 +92,7 @@ export function TaskCycle({ taskId }: { taskId: string }) {
         <GithubLinks t={t} />
         {t.rounds ? <span className="text-xs text-text-faint">rework rounds: {t.rounds}</span> : null}
         {t.waitReason && <span className="max-h-24 overflow-y-auto whitespace-pre-wrap text-sm">{t.waitReason}</span>}
+        {t.queue && !t.waitReason && <span className="text-sm text-text-muted">{queueNote(t.queue)}</span>}
       </div>
       {t.autoData?.triageReason && <div className="mt-1 line-clamp-2 text-xs text-text-muted">Triage: {t.autoData.triageReason}</div>}
       <ReviewTalk threads={t.autoData?.threads ?? []} />

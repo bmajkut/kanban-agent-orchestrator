@@ -69,21 +69,24 @@ export function Activity({ workspaceId, jobId, ask }: { workspaceId?: string; jo
   return (
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1">{course}</div>
-      <AskBar workspaceId={workspaceId} agentName={jobs[0].agentName} onAsked={() => { follow.current = true; setAsked((n) => n + 1); }} />
+      <AskBar workspaceId={workspaceId} agentName={jobs[0].agentName} canChange={jobs.some((j) => j.kind === "develop")} onAsked={() => { follow.current = true; setAsked((n) => n + 1); }} />
     </div>
   );
 }
 
-function AskBar({ workspaceId, agentName, onAsked }: { workspaceId: string; agentName: string; onAsked: () => void }) {
+function AskBar({ workspaceId, agentName, canChange, onAsked }: { workspaceId: string; agentName: string; canChange: boolean; onAsked: () => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const send = async () => {
+  const [sent, setSent] = useState(false);
+  const send = async (change = false) => {
     if (!text.trim() || busy) return;
     setBusy(true);
     setError(null);
+    setSent(false);
     try {
-      await teamApi.ask(workspaceId, text);
+      await (change ? teamApi.change(workspaceId, text) : teamApi.ask(workspaceId, text));
+      setSent(change);
       setText("");
       onAsked();
     } catch (e: any) {
@@ -96,6 +99,7 @@ function AskBar({ workspaceId, agentName, onAsked }: { workspaceId: string; agen
     <div className="flex-shrink-0 border-t border-border bg-bg-elevated px-4 py-2.5 sm:px-6">
       <div className="mx-auto max-w-4xl">
         {error && <ErrorBanner>{error}</ErrorBanner>}
+        {sent && <p role="status" className="mb-2 text-xs text-status-running">Sent. {agentName} will change the PR, and it will be reviewed again.</p>}
         <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="flex items-end gap-2">
           <textarea
             aria-label={`Ask ${agentName} about this work`}
@@ -108,10 +112,11 @@ function AskBar({ workspaceId, agentName, onAsked }: { workspaceId: string; agen
                 void send();
               }
             }}
-            placeholder={`Ask ${agentName} about this work…`}
+            placeholder={canChange ? `Ask ${agentName} or request a change…` : `Ask ${agentName} about this work…`}
             className="input !mt-0 min-w-0 flex-1 resize-none !py-1.5"
           />
           <Tooltip text="The agent remembers this work and answers here. It only reads: the code, the PR and the task stay as they are."><Btn kind="primary" type="submit" disabled={busy || !text.trim()}>Ask</Btn></Tooltip>
+          {canChange && <Tooltip text="Sends this to the agent as work to do: it changes the code in its PR, for example resolves conflicts."><Btn disabled={busy || !text.trim()} onClick={() => void send(true)}>Request change</Btn></Tooltip>}
         </form>
       </div>
     </div>

@@ -111,11 +111,23 @@ System SHALL pokazywać listę wszystkich spraw czekających na użytkownika ze 
 - **THEN** Developer otrzymuje komentarz jako poprawkę, a licznik rund zaczyna się od nowa
 
 ### Requirement: Limity
-System SHALL egzekwować limity równoległych akcji, otwartych PR agentów na projekt i czasu akcji. Agenci MUST działać w ramach subskrypcji Claude, bez użycia klucza API.
+System SHALL egzekwować limity agentów pracujących jednocześnie (łącznie i na projekt) oraz czasu akcji. Agenci MUST działać w ramach subskrypcji Claude, bez użycia klucza API.
 
-#### Scenario: Limit otwartych PR
-- **WHEN** projekt ma maksymalną liczbę otwartych PR agentów
-- **THEN** nowe realizacje czekają, a review i poprawki trwają dalej
+#### Scenario: Limit pracujących agentów
+- **WHEN** taski czekają na checki, merge albo wydanie
+- **THEN** nie zajmują miejsca, a limit dotyczy tylko agentów, którzy właśnie pracują
+
+#### Scenario: Zalew nowych zgłoszeń
+- **WHEN** w kolejce czeka dużo ocen nowych issues oraz inna praca
+- **THEN** najpierw idą poprawki, review i wydania, potem nowe taski, a Triage zajmuje najwyżej około jednej czwartej miejsc; przy jednym miejscu Triage i nowe taski idą na zmianę
+
+#### Scenario: Krok czeka w kolejce
+- **WHEN** następny krok taska jeszcze nie ruszył
+- **THEN** task pokazuje, co czeka i dlaczego (kolejka, limit Claude, zatrzymanie, ponowienie)
+
+#### Scenario: „Finish” po merge
+- **WHEN** użytkownik kończy task, którego PR jest już scalony na GitHubie
+- **THEN** task idzie dalej do wydania, testów i zamknięcia issue
 
 #### Scenario: Przekroczony czas
 - **WHEN** akcja przekracza limit czasu
